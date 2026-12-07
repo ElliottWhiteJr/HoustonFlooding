@@ -75,6 +75,10 @@ Real-run progress on the author's machine, study = hcfcd:
   the paper closely: equivalent 1-ft reduction 36.5/36.9/36.9% (paper 36.6/36.9/37.0); median BR
   10.10/18.38/20.19 pp (paper 9.43/18.36/20.17); OR within ~2 pp of Table 2 except Goose Creek (21 vs 42)
   and Highlands Reservoir (29 vs 48), the two water-dominated units; valid pixels 1,526,138 vs 1,596,314.
+- 2026-12-07: first real county run, study = hcfcd, zone_level = huc12 (outdir results_hcfcd). 23 HCFCD
+  watersheds, 78 HUC12s in 18 groups: Armand Bayou, San Jacinto & Galveston Bay, Vince Bayou, Spring Gully &
+  Goose Creek and Jackson Bayou get no HUC12 of their own (each HUC12 goes to the watershed it overlaps
+  most); use zone_level = watershed for all 23. All 12 pre-specified criteria pass.
 
 ## Open questions for the authors (do not decide these silently)
 - `restored_class`: which C-CAP class did the paper assign to restored pixels? (default 15)
@@ -88,5 +92,6 @@ Real-run progress on the author's machine, study = hcfcd:
 - paper15 mode: "Goose Creek-Frontal Galveston Bay" is aliased to WBD "Goose Creek" (120401040706,
   150.9 km2), which makes the 15 units sum to 1,436.7 km2 vs the paper's ~1,437 km2. Confirm with the
   original shapefile.
-- County framing: HCFCD watersheds stop at the county line, so upstream areas of Spring Creek, Cypress
-  Creek, Cedar Bayou and the San Jacinto River outside Harris County are excluded.
+- County framing: the downloaded HCFCD watershed layer covers 7,354 km2 (bbox to 30.36 N), larger than
+  Harris County, so it seems to extend beyond the county line. Check what the layer's boundaries
+  represent before describing the domain as "Harris County".
