@@ -1,0 +1,23 @@
+# Downloaded inputs and caches (large; re-created automatically)
+**/data/
+*.zip
+*.tif
+*.img
+*.gpkg
+
+# Outputs and rendered reports (regenerate from the notebook)
+**/results*/
+*.html
+*_files/
+*.rds
+
+# Manuscript drafts and other local-only documents: keep out of git
+*.docx
+*.pdf
+
+# R / OS clutter
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+__pycache__/

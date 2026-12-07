@@ -1,0 +1,71 @@
+# CLAUDE.md: project brief for Claude Code
+
+## What this project is
+Robustness analyses for a manuscript on upstream wetland restoration and modelled
+runoff retention in Houston. The original study used the InVEST Urban Flood Risk Mitigation (UFRM)
+model on 15 HUC12 subwatersheds draining to Northeast Houston and Baytown, comparing present land
+cover (BAU) with a wetland restoration scenario (WRS = C-CAP wetland-potential classes 5–9 converted
+to wetland), under 1-, 100- and 500-year 1-h design storms, and an Opportunity-for-Restoration (OR)
+vs Benefit-of-Restoration (BR) prioritisation framework. This repo re-implements the UFRM runoff core
+and adds scenario, uncertainty and prioritisation-robustness analyses, now also at county scale (all
+HCFCD watersheds).
+
+## Single source of truth
+`analysis/wetland_robustness.Rmd` is the only maintained code. Edit it directly. The files in
+`legacy/` are frozen earlier versions (standalone R and Python); do not update them unless asked, and
+never treat them as authoritative. (The notebook was originally assembled from the legacy R scripts by
+a generator script that is not part of this repo.)
+
+## Model (do not change without discussion)
+Per pixel: S = 25400/CN − 254 (mm); Ia = λS with λ = 0.2; Q = (P − Ia)² / (P + (1−λ)S) if P > Ia else 0;
+retention R = 1 − Q/P. Pixels do not interact, so all results are computed from count tables
+[zone × land cover × soil]; this is exact and makes Monte Carlo cheap. Validation: CN = 95 reproduces
+the manuscript's Figure 4 minimum retention values (0.267, 0.110, 0.087).
+
+## Conventions
+- Land-cover codes 0–127 (row = code + 1 in CN matrices); −1 = excluded pixel. Open water (21),
+  background (0) and unclassified (1) are excluded. Wetland classes are 13–18. Restored wetlands get
+  their own code (100) so they carry their own CN row and an independent Monte Carlo draw.
+- Soil codes 1=A 2=B 3=C 4=D 5=B/D 6=C/D 7=A/D, 0 = no data (excluded). The paper resolved B/D→B, C/D→C.
+- Zones are 1..Z, 0 = outside. Zone labels are the paper's subwatershed names (WBD names kept in
+  `wbd_name`); in HCFCD mode HUC12 labels are "<name> (<huc12>)" and `group` is the HCFCD watershed.
+- PROJ network access is OFF on purpose (`PROJ_NETWORK=OFF`, `sf_proj_network(FALSE)`): when
+  cdn.proj.org is unreachable PROJ silently corrupted the first coordinate transformation of a session.
+- Every chunk that needs real data must also be wrapped in `if (real)` inside the chunk, not only
+  `eval = real`: RStudio runs chunks interactively regardless of eval options. Two bugs came from this.
+- Synthetic (self-test) output goes to `results_SYNTHETIC_selftest/`; real output to `results/`.
+  `00_RUN_INFO.json` records which run produced a folder. Check it before interpreting any results.
+- Never invent curve numbers or other parameter values. `cn_table.csv` must come from the OpenNSPECT
+  Technical Guide v1.2 table the authors used (or their original InVEST biophysical table).
+- Downloads must report the server's actual reply on failure (status, ArcGIS error text, or the first
+  characters of a non-JSON page). Never swallow it.
+- Do not commit `data/`, `results*/`, or rendered HTML (see `.gitignore`).
+
+## Testing protocol (run after every change)
+1. `Rscript run.R` must knit (self-test).
+2. `Rscript tests/run_all_chunks.R` and `Rscript tests/run_all_chunks.R scale` must print PASS.
+3. For changes to the model or analyses, compare `results_SYNTHETIC_selftest/` CSVs before and after;
+   deterministic files should be identical unless the change is meant to alter results.
+4. For changes to a download function, test it against a mock or a local server (`python3 -m
+   http.server`) covering success, an HTTP error, an error page, and total failure.
+
+## Current status (as of the hand-over)
+Real-run progress on the author's machine, study = hcfcd:
+- Done: HCFCD watershed layer download; C-CAP 2021 land-cover window read (master grid).
+- Next to verify live: wetland-potential download (rewritten to try three NOAA hosts with
+  verification; tested only against a local server), C-CAP 1996, SSURGO tiling via Soil Data Access
+  (largest and slowest step), PFDS if rain = pfds.
+- `analysis/cn_table.csv` is still an empty template.
+- The results the author shared earlier were synthetic (self-test), not real. No real results yet.
+
+## Open questions for the authors (do not decide these silently)
+- `restored_class`: which C-CAP class did the paper assign to restored pixels? (default 15)
+- Aquatic beds (22, 23): give them curve numbers, or treat them as open water?
+- Figure 4 reports maximum retention 1.000 under the 500-year storm, which needs some CN ≲ 23. Check
+  the original biophysical table.
+- Which denominator did the paper use for Table 2 wetland shares? (The reproduction check in paper15
+  mode compares three.)
+- paper15 mode: "Goose Creek-Frontal Galveston Bay" is not found under that name in the current WBD;
+  resolve with an alias (`HUC12_ALIASES`) or HUC12 codes from the original shapefile.
+- County framing: HCFCD watersheds stop at the county line, so upstream areas of Spring Creek, Cypress
+  Creek, Cedar Bayou and the San Jacinto River outside Harris County are excluded.

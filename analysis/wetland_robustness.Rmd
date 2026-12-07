@@ -1,0 +1,1328 @@
+---
+title: "Upstream wetland restoration: robustness analyses"
+subtitle: "InVEST-style runoff retention, scenario redesign, uncertainty, and OR-BR stability"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+    df_print: paged
+params:
+  mode: "selftest"        # "selftest" = synthetic data, no downloads;  "real" = download all inputs
+  cn_table: "cn_table.csv"  # curve numbers (fill from the OpenNSPECT table used in the paper)
+  restored_class: 15      # C-CAP class given to restored wetland pixels - CONFIRM against the paper
+  rain: "paper"           # "paper" (1 h depths from the manuscript) or "pfds" (adds 24 h storms)
+  draws: 1000             # Monte Carlo draws
+  cn_rel: 0.10            # +/- relative CN uncertainty (uniform, class level)
+  outdir: "results"
+  huc12_codes: ""          # optional CSV (columns paper_name,huc12): select subwatersheds by HUC12 code
+  study: "paper15"         # "paper15" = the paper's 15 HUC12s; "hcfcd" = all HCFCD watersheds (Harris County)
+  zone_level: "huc12"      # hcfcd only: "huc12" (HUC12s grouped by HCFCD watershed) or "watershed" (23 units)
+  huc12_clip: true         # hcfcd + huc12: clip HUC12s to the HCFCD footprint
+  min_overlap_km2: 2       # hcfcd + huc12: drop HUC12 boundary slivers smaller than this
+  hcfcd_file: ""           # hcfcd: optional local HCFCD watershed file, if the county GIS server is unreachable
+  wetpot_file: ""          # optional local wetland-potential zip/.tif, if NOAA downloads fail
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 4.6, dpi = 110)
+real <- identical(params$mode, "real")
+```
+
+```{r synthetic-banner, echo=FALSE, results="asis"}
+if (!real) cat("> **SYNTHETIC DATA.** This document was knitted with `mode: selftest`. Every number and figure below comes from randomly generated landscapes and illustrative curve numbers. It demonstrates that the pipeline runs; it says nothing about Houston. Knit with `params = list(mode = \"real\")` to use the downloaded datasets.\n")
+```
+
+# How to use this document
+
+This notebook contains the full analysis: the runoff model, the data downloads, every robustness analysis, the figures, and the pass/fail check against pre-specified criteria. Knit it two ways:
+
+```r
+rmarkdown::render("wetland_robustness.Rmd")                              # synthetic self-test (no internet)
+rmarkdown::render("wetland_robustness.Rmd",
+                  params = list(mode = "real", cn_table = "cn_table.csv"))  # real data
+```
+
+For the county-scale analysis of all Harris County Flood Control District watersheds, add `study = "hcfcd"` (and optionally `zone_level = "watershed"` for the 23 watersheds as units instead of the HUC12s inside them).
+
+Before a real run: (1) in an interactive session set `real <- TRUE`, run the setup and data chunks, then call `check_endpoints()` to see which services respond; (2) fill `cn_table.csv` (columns `lucode,name,cn_a,cn_b,cn_c,cn_d`) from the OpenNSPECT Technical Guide v1.2 table used in the paper; (3) confirm `restored_class`. Required packages for real mode: `terra`, `sf`, `httr`, `jsonlite`. The model and analyses themselves use base R only.
+
+| Analysis | Section |
+|---|---|
+| Storm duration: 24 h design storms and the rainfall response curve | [Rainfall](#storms-and-response-curve) |
+| Scenario realism: undeveloped-only restoration, gradients, transition decomposition | [Scenario redesign](#scenario-redesign) |
+| Effect sizes and parameter uncertainty instead of pixel-level tests | [Metrics](#what-the-metrics-are-and-are-not) |
+| What the equivalent 1-ft area metric measures | [Equivalent 1-ft area](#equivalent-1-ft-area-is-a-rescaling-of-runoff-depth) |
+| Curve-number sensitivity and uncertainty | [Sensitivity](#one-at-a-time-sensitivity) and [Monte Carlo](#monte-carlo-uncertainty) |
+| Stability of the OR-BR prioritisation | [OR-BR robustness](#or-br-framework-robustness) |
+| Retention lost to land-cover change since 1996 | [Hindcast](#hindcast-1996-2021) |
+
+# 1. Core runoff model
+
+For each pixel the SCS curve-number runoff is computed from land cover and hydrologic soil group, then expressed as a retention index $R = 1 - Q/P$. Because pixels do not interact, $R$ depends only on (land-cover code, soil group, storm depth), so everything below works from a **count table** of pixels per zone, land cover and soil. That makes Monte Carlo cheap.
+
+```{r ufrm-constants}
+LAM <- 0.2
+PIXEL_AREA <- 900          # m2 (30 m C-CAP pixel)
+N_LU <- 128L
+DRAINED <- c(1L, 2L, 3L, 4L, 2L, 3L, 1L)   # soil code -> group used when a dual soil is "drained"
+DUAL <- list(`5` = c(2L, 4L), `6` = c(3L, 4L), `7` = c(1L, 4L))   # code -> c(drained, undrained)
+```
+
+```{r ufrm-core}
+# ---------------------------------------------------------------- core model
+runoff_depth <- function(P, cn, lam = LAM) {
+  S <- 25400 / cn - 254
+  Ia <- lam * S
+  Q <- ifelse(P > Ia, (P - Ia)^2 / (P + (1 - lam) * S), 0)
+  Q[is.na(cn)] <- NA
+  Q
+}
+
+# per-pixel CN (dual soils resolved to the drained group, as in the paper: B/D->B, C/D->C, A/D->A)
+cn_pixel <- function(lulc, soil, cn) {
+  out <- rep(NA_real_, length(lulc))
+  ok <- !is.na(lulc) & lulc >= 0 & lulc < N_LU & !is.na(soil) & soil >= 1 & soil <= 7
+  out[ok] <- cn[cbind(lulc[ok] + 1L, DRAINED[soil[ok]])]
+  out
+}
+
+amc_convert <- function(cn, condition) {
+  # AMC-II table -> AMC I (dry) or III (wet), standard SCS relations
+  if (condition == "I") 4.2 * cn / (10 - 0.058 * cn)
+  else if (condition == "III") 23 * cn / (10 + 0.13 * cn)
+  else cn
+}
+```
+
+```{r ufrm-counts}
+# ------------------------------------------------------- count-table machinery
+count_table <- function(zones, lulc, soil, Z) {
+  ok <- zones >= 1 & lulc >= 0 & lulc < N_LU & soil >= 1 & soil <= 7
+  idx <- as.numeric(zones[ok]) + Z * (as.numeric(lulc[ok]) + N_LU * (as.numeric(soil[ok]) - 1))
+  array(tabulate(as.integer(idx), nbins = Z * N_LU * 7L), dim = c(Z, N_LU, 7L))
+}
+
+make_lut <- function(cn, cn_scale = NULL) {
+  if (is.null(cn_scale)) cn_scale <- rep(1, N_LU)
+  lut <- cn * cn_scale                       # scale recycles down columns (one factor per class)
+  lut[] <- pmin(pmax(lut, 30), 98)
+  lut
+}
+
+# mean retention per zone. p_drained = per-zone fraction of dual-soil area behaving as the
+# drained group (default 1 -> matches the paper's B/D->B, C/D->C rule)
+zone_retention <- function(counts, cn, P, cn_scale = NULL, p_drained = NULL, lam = LAM) {
+  Z <- dim(counts)[1]
+  if (is.null(p_drained)) p_drained <- rep(1, Z)
+  lut <- make_lut(cn, cn_scale)
+  R <- 1 - runoff_depth(P, lut, lam) / P
+  ok <- !is.na(R)
+  R0 <- ifelse(ok, R, 0)
+  num <- rep(0, Z); den <- rep(0, Z)
+  for (s in 1:4) {
+    m <- counts[, , s]
+    num <- num + drop(m %*% (R0[, s] * ok[, s]))
+    den <- den + drop(m %*% ok[, s])
+  }
+  for (code in 5:7) {
+    g <- DUAL[[as.character(code)]]
+    okd <- ok[, g[1]] & ok[, g[2]]
+    m <- counts[, , code]
+    num <- num + p_drained * drop(m %*% (R0[, g[1]] * okd)) +
+      (1 - p_drained) * drop(m %*% (R0[, g[2]] * okd))
+    den <- den + drop(m %*% okd)
+  }
+  num / pmax(den, 1)
+}
+```
+
+```{r ufrm-mc}
+# ------------------------------------------------------------- Monte Carlo
+# Class-level multiplicative CN shifts (shared by BAU and WRS so errors stay correlated) and a
+# random per-zone dual-soil fraction. Restored wetlands carry their own code, so they get an
+# independent draw from existing wetlands.
+monte_carlo <- function(cb, cw, cn, P, n_draws = 1000, cn_rel = 0.10,
+                        dual_mode = "random", seed = 0) {
+  set.seed(seed)
+  Z <- dim(cb)[1]
+  BR <- matrix(NA_real_, n_draws, Z); cut <- BR
+  for (i in seq_len(n_draws)) {
+    scale <- runif(N_LU, 1 - cn_rel, 1 + cn_rel)
+    p <- if (dual_mode == "random") runif(Z) else rep(1, Z)
+    rb <- zone_retention(cb, cn, P, scale, p)
+    rw <- zone_retention(cw, cn, P, scale, p)
+    BR[i, ] <- (rw - rb) * 100
+    cut[i, ] <- ((1 - rb) - (1 - rw)) / (1 - rb) * 100
+  }
+  list(BR = BR, rel_runoff_cut = cut)
+}
+
+rank_stability <- function(draws, baseline) {
+  apply(draws, 1, function(d) suppressWarnings(cor(rank(d), rank(baseline))))
+}
+
+p_top_k <- function(draws, k = 3) {
+  tops <- apply(draws, 1, function(d) order(-d)[seq_len(k)])
+  tabulate(as.integer(tops), nbins = ncol(draws)) / nrow(draws)
+}
+```
+
+## Validation against numbers already in the manuscript
+
+The minimum retention values in the paper's Figure 4 (0.267, 0.110, 0.087) are what a pixel with the highest curve number (CN = 95) produces under the three storms. Reproducing them confirms the formula, the initial-abstraction ratio ($\lambda$ = 0.2) and the maximum CN used.
+
+```{r validate-core}
+P <- c(`1h_1yr` = 48.77, `1h_100yr` = 134.62, `1h_500yr` = 172.72)
+knitr::kable(data.frame(storm = names(P), P_mm = P,
+                        retention_at_CN95 = round(1 - runoff_depth(P, 95) / P, 3),
+                        fig4_minimum_reported = c(0.267, 0.110, 0.087)), row.names = FALSE)
+```
+
+# 2. Scenario machinery and metrics
+
+```{r class-codes}
+# ------------------------------------------------------------- C-CAP class codes
+DEVELOPED <- 2:5
+WETLAND <- 13:18
+WATER <- 21L
+RESTORED_CODE <- 100L            # restored wetland gets its OWN CN row / own Monte Carlo draw
+WP_CLASSES <- 5:9
+EQ_DEN <- 304.8                  # 1 ft in mm
+PAPER_STORMS <- c(`1h_1yr` = 48.77, `1h_100yr` = 134.62, `1h_500yr` = 172.72)   # mm, from the paper
+PAPER <- list(
+  mean_retention = list(`1h_1yr` = c(62.2, 76.0), `1h_100yr` = c(39.5, 61.8), `1h_500yr` = c(35.3, 59.2)),
+  n_pixels = 1596314,
+  table2 = list(`Cedar Bayou Lake-Cedar Bayou` = c(17, 43), `Cedar Point Lateral-Cedar Bayou` = c(19, 35),
+    `Ellis Branch-Cedar Bayou` = c(20, 42), `Goose Creek-Frontal Galveston Bay` = c(6, 49),
+    `Halls Bayou` = c(3, 40), `Headwaters Greens Bayou` = c(4, 86),
+    `Highlands Reservoir-San Jacinto River` = c(9, 57), `Hunting Bayou` = c(5, 14),
+    `Little Whiteoak Bayou-Whiteoak Bayou` = c(0, 9), `Lower Greens Bayou` = c(7, 48),
+    `Middle Greens Bayou` = c(25, 54), `North Dayton Oil Field-Cedar Bayou` = c(16, 72),
+    `Red Bud Lake-Cedar Bayou` = c(20, 47), `Seaberg Reservoir-Cedar Bayou` = c(9, 40),
+    `Upper Greens Bayou` = c(5, 73)))
+
+CCAP_NAMES <- c(`2` = "Developed high", `3` = "Developed medium", `4` = "Developed low",
+  `5` = "Developed open space", `6` = "Cultivated", `7` = "Pasture/hay", `8` = "Grassland",
+  `9` = "Deciduous forest", `10` = "Evergreen forest", `11` = "Mixed forest", `12` = "Scrub/shrub",
+  `13` = "Palustrine forested wet.", `14` = "Palustrine scrub wet.", `15` = "Palustrine emergent wet.",
+  `16` = "Estuarine forested wet.", `17` = "Estuarine scrub wet.", `18` = "Estuarine emergent wet.",
+  `19` = "Unconsolidated shore", `20` = "Bare land")
+```
+
+Curve-number table loading and land-cover cleaning (open water, background and unclassified pixels are excluded from the model domain, as in the paper). Restored wetlands receive their own land-cover code, so they carry their own curve number and, in the Monte Carlo, an independent uncertainty draw.
+
+```{r inputs-fns}
+# =============================================================== inputs & CN table
+write_cn_template <- function(path = "cn_table.csv") {
+  nm <- c(`2` = "Developed high intensity", `3` = "Developed medium intensity", `4` = "Developed low intensity",
+          `5` = "Developed open space", `6` = "Cultivated land", `7` = "Pasture/hay", `8` = "Grassland",
+          `9` = "Deciduous forest", `10` = "Evergreen forest", `11` = "Mixed forest", `12` = "Scrub/shrub",
+          `13` = "Palustrine forested wetland", `14` = "Palustrine scrub/shrub wetland",
+          `15` = "Palustrine emergent wetland", `16` = "Estuarine forested wetland",
+          `17` = "Estuarine scrub/shrub wetland", `18` = "Estuarine emergent wetland",
+          `19` = "Unconsolidated shore", `20` = "Bare land")
+  write.csv(data.frame(lucode = as.integer(names(nm)), name = unname(nm), cn_a = NA, cn_b = NA, cn_c = NA, cn_d = NA),
+            path, row.names = FALSE, na = "")
+  cat("wrote", path, ": fill cn_a..cn_d from the OpenNSPECT Technical Guide v1.2 table used in the paper\n")
+}
+
+load_cn_table <- function(path, restored_class) {
+  d <- read.csv(path); d <- d[stats::complete.cases(d[, c("cn_a", "cn_b", "cn_c", "cn_d")]), ]
+  cn <- matrix(NA_real_, N_LU, 4)
+  cn[d$lucode + 1L, ] <- as.matrix(d[, c("cn_a", "cn_b", "cn_c", "cn_d")])
+  if (anyNA(cn[restored_class + 1L, ])) stop("CN row missing for restored class ", restored_class)
+  cn[RESTORED_CODE + 1L, ] <- cn[restored_class + 1L, ]    # same CN by default; draws independently in MC
+  cn
+}
+
+clean_lulc <- function(lulc) {
+  out <- as.integer(lulc); out[is.na(out) | out %in% WATER | out <= 1L] <- -1L; out
+}
+
+check_cn_coverage <- function(lulc, cn) {
+  present <- setdiff(unique(lulc[lulc >= 0]), which(!is.na(cn[, 1])) - 1L)
+  if (length(present)) stop("no CN row for land-cover codes present in data: ", paste(sort(present), collapse = ", "))
+}
+```
+
+Scenario construction. A *convertible* pixel is a wetland-potential pixel (classes 5-9) that is not already wetland; the undeveloped-only variant additionally excludes developed classes. `apply_conversion()` can restore a fraction of the set, ordered by wetland-potential class (highest first) or at random.
+
+```{r scenario-fns}
+# ===================================================================== scenarios
+convertible <- function(lulc, wetpot, undeveloped_only = FALSE, wp_classes = WP_CLASSES) {
+  m <- wetpot %in% wp_classes & lulc >= 0 & !(lulc %in% WETLAND)
+  if (undeveloped_only) m <- m & !(lulc %in% DEVELOPED)
+  m
+}
+
+apply_conversion <- function(lulc, mask, frac = 1, wetpot = NULL, order = "potential", seed = 0) {
+  out <- lulc
+  if (frac >= 1) { out[mask] <- RESTORED_CODE; return(out) }
+  set.seed(seed)
+  idx <- which(mask)
+  key <- if (order == "random") runif(length(idx)) else -wetpot[idx] + 0.5 * runif(length(idx))
+  out[idx[order(key)[seq_len(round(frac * length(idx)))]]] <- RESTORED_CODE
+  out
+}
+
+wetland_share <- function(lulc, zones, soil, Z, base = "valid") {
+  inz <- zones >= 1
+  ok <- switch(base, all = inz, land = inz & lulc >= 0, valid = inz & lulc >= 0 & soil >= 1 & soil <= 7)
+  wet <- (lulc %in% c(WETLAND, RESTORED_CODE)) & ok
+  tabulate(zones[wet], Z) / pmax(tabulate(zones[ok], Z), 1) * 100
+}
+```
+
+```{r metric-fns}
+# =================================================================== core metrics
+metrics <- function(cb, cw, cn, P, ...) {
+  rb <- zone_retention(cb, cn, P, ...); rw <- zone_retention(cw, cn, P, ...)
+  qb <- P * (1 - rb); qw <- P * (1 - rw)
+  data.frame(R_bau = rb, R_wrs = rw, BR_pp = (rw - rb) * 100, Q_bau_mm = qb, Q_wrs_mm = qw,
+             runoff_cut_pct = (qb - qw) / pmax(qb, 1e-12) * 100,
+             eq1ft_bau_pct = qb / EQ_DEN * 100, eq1ft_wrs_pct = qw / EQ_DEN * 100)
+}
+
+pool_zones <- function(cnt) array(apply(cnt, c(2, 3), sum), dim = c(1, dim(cnt)[2], dim(cnt)[3]))
+
+landscape <- function(cb, cw, cn, P, ...) {      # whole study area, pixel-weighted
+  kw <- list(...); kw$p_drained <- NULL
+  do.call(metrics, c(list(pool_zones(cb), pool_zones(cw), cn, P), kw))[1, ]
+}
+
+spearman <- function(a, b) if (length(a) > 2) suppressWarnings(cor(rank(a), rank(b))) else NA_real_
+```
+
+## What the metrics are and are not
+
+BAU and WRS are deterministic model outputs on the same pixels, and pixels are spatially autocorrelated. A significance test of "WRS differs from BAU" therefore has no inferential meaning: any change in inputs changes outputs. This analysis reports **effect sizes with parameter uncertainty** (sections 7 and 8) instead of pixel-level p-values.
+
+## Equivalent 1-ft area is a rescaling of runoff depth
+
+The metric divides runoff depth by 0.3048 m. Its percentage reduction is therefore identical to the percentage reduction in runoff depth. Using only the retention means reported in the manuscript:
+
+```{r equiv-1ft}
+pr <- do.call(rbind, lapply(names(PAPER$mean_retention), function(s) {
+  r <- PAPER$mean_retention[[s]]; P <- PAPER_STORMS[[s]]
+  data.frame(storm = s, P_mm = P, runoff_bau_mm = P * (1 - r[1] / 100), runoff_wrs_mm = P * (1 - r[2] / 100))
+}))
+pr$eq1ft_bau_pct <- pr$runoff_bau_mm / EQ_DEN * 100
+pr$eq1ft_wrs_pct <- pr$runoff_wrs_mm / EQ_DEN * 100
+pr$eq1ft_reduction_pct <- (pr$eq1ft_bau_pct - pr$eq1ft_wrs_pct) / pr$eq1ft_bau_pct * 100
+pr$runoff_reduction_pct <- (pr$runoff_bau_mm - pr$runoff_wrs_mm) / pr$runoff_bau_mm * 100
+pr$manuscript_reported_pct <- c(36.6, 36.9, 37.0)
+knitr::kable(pr, digits = 2, row.names = FALSE)
+```
+
+The two reduction columns are identical, and they match the manuscript's reported 36.6 / 36.9 / 37.0% to rounding. The metric adds no information beyond retention, which is why it is nearly constant across storms. We recommend reporting runoff depth (mm) or volume as the primary metric.
+
+# 3. Data acquisition
+
+These chunks run only when `mode = "real"` (they are displayed either way). Every download is cached under `./data`. The 2021 C-CAP raster, clipped to the study area, defines the master grid; every other layer is projected onto it with nearest-neighbour resampling.
+
+```{r data-libs, eval = real}
+if (real) {
+# PROJ network grids OFF: if cdn.proj.org is unreachable (firewall, offline), PROJ can silently mangle the
+# first coordinate transformation of a session. The grids only shift NAD83/WGS84 by ~1-2 m (< 30 m pixel).
+Sys.setenv(PROJ_NETWORK = "OFF")
+suppressPackageStartupMessages({library(terra); library(sf); library(httr); library(jsonlite)})
+invisible(sf::sf_proj_network(FALSE))
+}
+```
+
+```{r data-constants, eval = real}
+DATA <- "data"
+UA <- if (requireNamespace("httr", quietly = TRUE)) httr::user_agent("wetland-restoration-analysis/1.0 (research)")
+WBD_URL <- "https://hydro.nationalmap.gov/arcgis/rest/services/wbd/MapServer/6/query"
+CCAP_BASE <- paste0("https://coastalimagery.blob.core.windows.net/ccap-landcover/",
+                    "CCAP_bulk_download/Regional_30meter_Land_Cover/")
+CCAP_FILES <- c(`1996` = "conus_1996_ccap_landcover_20200311.tif",
+                `2001` = "conus_2001_ccap_landcover_20200311.tif",
+                `2006` = "conus_2006_ccap_landcover_20200311.tif",
+                `2010` = "conus_2010_ccap_landcover_20200311.tif",
+                `2016` = "conus_2016_ccap_landcover_20200311.tif",
+                `2021` = "conus_2021_ccap_landcover_20241217.tif")   # re-check names if NOAA re-versions
+# The wetland-potential zip is listed under the same name on three NOAA hosts; they are tried in order
+# (index pages are also read, so a renamed file is still found).
+WETPOT_FILE <- "conus_ccap_wetland_potential_clean_20201030.zip"
+WETPOT_DIRS <- c("https://coast.noaa.gov/htdata/raster1/landcover/bulkdownload/wetlandpotential/",
+                 "https://ocmgeodatastor1.blob.core.windows.net/ccap/bulk_download/C-CAP_Regional_30-meter_Data/Wetland_Potential_Layer/",
+                 "https://coastalimagery.blob.core.windows.net/ccap-landcover/CCAP_bulk_download/Regional_30meter_Wetland_Potential_Layer/")
+WETPOT_ZIP <- paste0(WETPOT_DIRS[1], WETPOT_FILE)
+SDA_URL <- "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest"
+# Harris County Flood Control District watersheds (Harris County GIS; fields WTSHNAME, WTSHUNIT)
+HCFCD_URL <- "https://www.gis.hctx.net/arcgishcpid/rest/services/HCFCD/Watershed/MapServer/1/query"
+PFDS_URL <- "https://hdsc.nws.noaa.gov/cgi-bin/hdsc/new/fe_text_mean.csv"
+
+HUC12_NAMES <- c("Headwaters Greens Bayou", "Upper Greens Bayou", "Halls Bayou",
+  "Little Whiteoak Bayou-Whiteoak Bayou", "Middle Greens Bayou", "Lower Greens Bayou",
+  "Hunting Bayou", "North Dayton Oil Field-Cedar Bayou", "Seaberg Reservoir-Cedar Bayou",
+  "Red Bud Lake-Cedar Bayou", "Cedar Bayou Lake-Cedar Bayou",
+  "Highlands Reservoir-San Jacinto River", "Ellis Branch-Cedar Bayou",
+  "Goose Creek-Frontal Galveston Bay", "Cedar Point Lateral-Cedar Bayou")
+# Names as written in the paper -> other names accepted from the current WBD. The paper's names are
+# kept as labels everywhere (tables, figures, the Table-2 check); the WBD name is kept as `wbd_name`.
+# Add an entry here if fetch_huc12() reports a missing name and lists the WBD candidate.
+HUC12_ALIASES <- list(`Seaberg Reservoir-Cedar Bayou` = "Seaberg Reservoir Number 1-Cedar Bayou")
+HSG_CODE <- c(A = 1L, B = 2L, C = 3L, D = 4L, `B/D` = 5L, `C/D` = 6L, `A/D` = 7L)
+
+http_get <- function(url, query = NULL, tries = 4) {
+  for (k in seq_len(tries)) {
+    r <- tryCatch(GET(url, UA, query = query, timeout(180)), error = function(e) NULL)
+    if (!is.null(r) && status_code(r) < 400) return(r)
+    if (k == tries) stop(sprintf("GET failed: %s (status %s)", url, if (is.null(r)) "none" else status_code(r)))
+    Sys.sleep(2^k)
+  }
+}
+```
+
+## Subwatersheds (USGS WBD)
+
+```{r data-huc, eval = real}
+# ------------------------------------------------------------ 1. subwatersheds
+# Candidate WBD names for subwatersheds that did not match (searches all Texas HUC12s by keyword)
+huc12_candidates <- function(missing) {
+  keys <- unique(unlist(lapply(missing, function(n) {
+    first <- strsplit(n, "-", fixed = TRUE)[[1]][1]; c(first, strsplit(first, " ")[[1]][1]) })))
+  where <- sprintf("states LIKE '%%TX%%' AND (%s)",
+                   paste(sprintf("name LIKE '%%%s%%'", gsub("'", "''", keys)), collapse = " OR "))
+  r <- http_get(WBD_URL, query = list(where = where, outFields = "huc12,name", returnGeometry = "false", f = "json"))
+  f <- fromJSON(content(r, "text", encoding = "UTF-8"))$features
+  if (is.null(f) || !length(f)) return(data.frame(huc12 = character(), name = character()))
+  a <- f$attributes; a[order(a$name), c("huc12", "name")]
+}
+
+# HUC12 subwatersheds as an sf object (EPSG:4326), with `name` = the paper's name.
+#   codes : optional named character vector c(`paper name` = "120402030101", ...) - the most reliable
+#           route; selects by HUC12 code instead of by name.
+#   where : optional ArcGIS SQL for other selections (e.g. scale-up: "huc12 LIKE '12040104%'").
+fetch_huc12 <- function(names = HUC12_NAMES, aliases = HUC12_ALIASES, codes = NULL, where = NULL,
+                        out = file.path(DATA, "huc12.gpkg")) {
+  dir.create(DATA, showWarnings = FALSE)
+  if (file.exists(out)) return(st_read(out, quiet = TRUE))
+  accepted <- lapply(setNames(names, names), function(n) unique(c(n, aliases[[n]])))
+  mode <- if (!is.null(codes)) "codes" else if (is.null(where)) "names" else "where"
+  if (mode == "codes")
+    where <- sprintf("huc12 IN (%s)", paste(sprintf("'%s'", codes), collapse = ","))
+  if (mode == "names")
+    where <- sprintf("huc12 LIKE '1204%%' AND name IN (%s)",          # 1204 = Galveston Bay-San Jacinto
+                     paste(sprintf("'%s'", gsub("'", "''", unlist(accepted))), collapse = ","))
+  r <- http_get(WBD_URL, query = list(where = where, outFields = "huc12,name,areasqkm,states",
+                                      outSR = 4326, returnGeometry = "true", f = "geojson"))
+  gdf <- st_read(content(r, "text", encoding = "UTF-8"), quiet = TRUE)
+  if (mode != "where") {
+    gdf$wbd_name <- gdf$name
+    gdf$name <- if (mode == "codes") {
+      if (is.null(base::names(codes))) gdf$wbd_name else base::names(codes)[match(gdf$huc12, codes)]
+    } else vapply(gdf$wbd_name, function(w) {
+      k <- which(vapply(accepted, function(a) w %in% a, logical(1))); if (length(k)) base::names(accepted)[k[1]] else NA_character_
+    }, character(1))
+    want <- if (mode == "codes") (if (is.null(base::names(codes))) gdf$wbd_name else base::names(codes)) else names
+    missing <- setdiff(want, gdf$name)
+    dups <- unique(gdf$name[duplicated(gdf$name)])
+    if (length(dups)) stop("More than one WBD unit matched: ", paste(dups, collapse = "; "),
+                           ". Select by HUC12 code instead: fetch_huc12(codes = ...).")
+    if (length(missing)) {
+      msg <- sprintf("Expected %d HUC12s, got %d; not found: %s.", length(want), nrow(gdf), paste(missing, collapse = "; "))
+      if (mode == "names") {
+        cand <- tryCatch(huc12_candidates(missing), error = function(e) NULL)
+        if (!is.null(cand) && nrow(cand)) {
+          cat("\nWBD subwatersheds whose names contain the missing keywords:\n"); print(cand, row.names = FALSE)
+          msg <- paste0(msg, "\nPick the right one(s) from the list printed above, then either add an alias, e.g.\n",
+                        "  HUC12_ALIASES[[\"", missing[1], "\"]] <- \"<WBD name from the list>\"\n",
+                        "or select every subwatershed by HUC12 code: fetch_huc12(codes = c(`paper name` = \"<huc12>\", ...)).")
+        } else msg <- paste0(msg, "\nNo similar WBD names found. Use the HUC12 codes from the original study-area shapefile: ",
+                             "fetch_huc12(codes = c(`paper name` = \"<huc12>\", ...)).")
+      }
+      stop(msg, call. = FALSE)
+    }
+  }
+  st_write(gdf, out, quiet = TRUE)
+  gdf
+}
+```
+
+## HCFCD watersheds (county scale)
+
+The Harris County Flood Control District watershed layer is dissolved to one polygon per watershed. With `zone_level: huc12`, the HUC12s inside those watersheds become the analysis units; each is assigned to the HCFCD watershed it overlaps most and, by default, clipped to the HCFCD footprint.
+
+```{r data-hcfcd, eval = real}
+# ------------------------------------------------------ 1b. HCFCD watersheds (county scale)
+# ArcGIS REST helpers. Every server reply is checked: an ArcGIS error message, or a reply that is not
+# JSON (e.g. an HTML block page), is reported verbatim instead of being swallowed.
+arcgis_text <- function(url, query) content(http_get(url, query), "text", encoding = "UTF-8")
+arcgis_check <- function(txt, what) {
+  j <- tryCatch(fromJSON(txt, simplifyVector = TRUE), error = function(e) NULL)
+  if (is.null(j)) stop(what, ": server reply is not JSON. First 300 characters:\n", substr(txt, 1, 300), call. = FALSE)
+  if (!is.null(j$error))
+    stop(sprintf("%s: ArcGIS error %s: %s %s", what, j$error$code, j$error$message,
+                 paste(unlist(j$error$details), collapse = " ")), call. = FALSE)
+  j
+}
+arcgis_layer_info <- function(url) {
+  j <- tryCatch(arcgis_check(arcgis_text(sub("/query$", "", url), list(f = "json")), "layer info"),
+                error = function(e) list(error_text = conditionMessage(e)))
+  if (!is.null(j$error_text)) return(paste("layer info unavailable:", j$error_text))
+  flds <- if (is.data.frame(j$fields)) paste(j$fields$name, collapse = ", ") else "?"
+  sprintf("layer '%s' (type %s); capabilities: %s; maxRecordCount: %s; fields: %s",
+          j$name, j$type, j$capabilities, j$maxRecordCount, flds)
+}
+read_geojson <- function(txt, what) {
+  if (grepl('^\\s*\\{\\s*"error"', txt)) arcgis_check(txt, what)          # ArcGIS error in place of GeoJSON
+  tryCatch(st_read(txt, quiet = TRUE), error = function(e)
+    stop(what, ": could not read GeoJSON. First 300 characters:\n", substr(txt, 1, 300), call. = FALSE))
+}
+
+# Download all features of a layer as sf (EPSG:4326). Strategy, most robust first:
+#   1. ask for the object IDs, then fetch features in batches with "<OID field> IN (...)"
+#      (avoids returnCountOnly and resultOffset paging, which some servers do not support);
+#   2. if the ID request fails, one unpaged request (warns if it may be truncated);
+#   3. if that fails too, stop with the server's own messages, a layer summary, and a test URL.
+arcgis_geojson <- function(url, where = "1=1", fields = "*", extra = list(), batch = 500) {
+  geo_q <- function(w) c(list(where = w, outFields = fields, outSR = 4326, returnGeometry = "true", f = "geojson"), extra)
+  ids <- tryCatch({
+    j <- arcgis_check(arcgis_text(url, c(list(where = where, returnIdsOnly = "true", f = "json"), extra)), "object-ID request")
+    if (is.null(j$objectIdFieldName)) stop("object-ID request: reply has no objectIdFieldName", call. = FALSE)
+    list(field = j$objectIdFieldName, ids = sort(as.numeric(unlist(j$objectIds))))
+  }, error = function(e) e)
+  if (!inherits(ids, "error")) {
+    if (!length(ids$ids)) stop("no features match where = ", where, " at ", url, call. = FALSE)
+    parts <- lapply(split(ids$ids, ceiling(seq_along(ids$ids) / batch)), function(b)
+      read_geojson(arcgis_text(url, geo_q(sprintf("%s IN (%s)", ids$field, paste(format(b, scientific = FALSE, trim = TRUE), collapse = ",")))),
+                   "feature request"))
+    out <- do.call(rbind, parts)
+    if (nrow(out) != length(ids$ids)) warning(sprintf("expected %d features from %s, received %d", length(ids$ids), url, nrow(out)))
+    return(out)
+  }
+  message("Object-ID request failed (", conditionMessage(ids), "); trying one unpaged request.")
+  info <- arcgis_layer_info(url)
+  out <- tryCatch(read_geojson(arcgis_text(url, geo_q(where)), "unpaged request"), error = function(e) e)
+  if (inherits(out, "error") || !nrow(out)) {
+    test <- paste0(url, "?where=1%3D1&outFields=*&returnGeometry=false&f=json")
+    stop("Could not download ", url, "\n  1) ", conditionMessage(ids), "\n  2) ",
+         if (inherits(out, "error")) conditionMessage(out) else "no features returned",
+         "\n  Layer: ", info, "\n  Open this in a browser to see what the server returns:\n  ", test, call. = FALSE)
+  }
+  mrc <- suppressWarnings(as.numeric(sub(".*maxRecordCount: ([0-9]+).*", "\\1", info)))
+  if (!is.na(mrc) && nrow(out) >= mrc) warning("received ", nrow(out), " features = the server maximum; the download may be truncated")
+  out
+}
+
+# The HCFCD watershed layer, dissolved to one polygon per watershed (unit letter + name).
+# HCFCD lists 23 major watersheds; the count found is printed so it can be checked.
+# local_file: optional path to an HCFCD watershed file you downloaded yourself (shapefile, GeoPackage,
+# GeoJSON), for when the county GIS server cannot be reached from your network.
+fetch_hcfcd_watersheds <- function(out = file.path(DATA, "hcfcd_watersheds.gpkg"),
+                                   name_field = "WTSHNAME", unit_field = "WTSHUNIT", local_file = "") {
+  dir.create(DATA, showWarnings = FALSE)
+  if (file.exists(out)) return(st_read(out, quiet = TRUE))
+  w <- if (nzchar(local_file)) st_transform(st_read(local_file, quiet = TRUE), 4326) else arcgis_geojson(HCFCD_URL)
+  if (!all(c(name_field, unit_field) %in% names(w)))
+    stop("HCFCD layer fields have changed. Fields found: ", paste(setdiff(names(w), "geometry"), collapse = ", "),
+         ". Pass the right ones: fetch_hcfcd_watersheds(name_field = ..., unit_field = ...)")
+  w <- st_make_valid(w)
+  key <- paste(w[[unit_field]], w[[name_field]], sep = "|")
+  ws <- do.call(rbind, lapply(split(seq_len(nrow(w)), key), function(i)
+    st_sf(unit = w[[unit_field]][i[1]], wtsh = w[[name_field]][i[1]], n_parts = length(i),
+          geometry = st_union(st_geometry(w)[i]))))
+  ws$name <- sprintf("%s (%s)", tools::toTitleCase(tolower(trimws(ws$wtsh))), ws$unit)
+  ws$area_km2 <- as.numeric(st_area(st_transform(ws, 5070))) / 1e6
+  ws <- ws[order(ws$unit), ]
+  cat(sprintf("HCFCD watershed layer: %d features dissolved to %d watersheds (HCFCD lists 23)\n", nrow(w), nrow(ws)))
+  print(st_drop_geometry(ws)[, c("unit", "name", "n_parts", "area_km2")], row.names = FALSE, digits = 4)
+  st_write(ws, out, quiet = TRUE)
+  ws
+}
+
+# HUC12s that intersect an area (e.g. the HCFCD watersheds), each assigned to the area polygon it
+# overlaps most (`group`). clip = TRUE trims HUC12s to the area so the domain equals the HCFCD
+# footprint; HUC12s overlapping less than min_overlap_km2 (boundary slivers) are dropped.
+fetch_huc12_in <- function(area, clip = TRUE, min_overlap_km2 = 2,
+                           out = file.path(DATA, sprintf("huc12_in_area_%s.gpkg", if (clip) "clipped" else "whole"))) {
+  dir.create(DATA, showWarnings = FALSE)
+  if (file.exists(out)) return(st_read(out, quiet = TRUE))
+  bb <- st_bbox(st_transform(area, 4326))
+  env <- list(geometry = paste(bb[c("xmin", "ymin", "xmax", "ymax")], collapse = ","),
+              geometryType = "esriGeometryEnvelope", inSR = 4326, spatialRel = "esriSpatialRelIntersects")
+  h <- arcgis_geojson(WBD_URL, fields = "huc12,name,areasqkm,states", extra = env)
+  ha <- st_transform(st_make_valid(h), 5070); aa <- st_transform(st_make_valid(area), 5070)
+  ov <- suppressWarnings(st_intersection(ha[, c("huc12")], aa[, c("name")]))
+  ov$a_km2 <- as.numeric(st_area(ov)) / 1e6
+  tot <- tapply(ov$a_km2, ov$huc12, sum)
+  best <- ov[order(-ov$a_km2), ]; best <- best[!duplicated(best$huc12), ]
+  ha <- ha[ha$huc12 %in% names(tot)[tot >= min_overlap_km2], ]
+  ha$group <- best$name[match(ha$huc12, best$huc12)]
+  ha$overlap_km2 <- as.numeric(tot[ha$huc12])
+  ha$wbd_name <- ha$name
+  ha$name <- sprintf("%s (%s)", ha$wbd_name, ha$huc12)
+  if (clip) ha <- suppressWarnings(st_intersection(ha, st_union(aa)))
+  ha <- st_transform(ha, 4326)
+  cat(sprintf("%d HUC12s kept (%s to the area; slivers < %g km2 dropped) across %d groups\n",
+              nrow(ha), if (clip) "clipped" else "whole units, not clipped", min_overlap_km2, length(unique(ha$group))))
+  st_write(ha, out, quiet = TRUE)
+  ha
+}
+```
+
+## Land cover and wetland potential (NOAA C-CAP)
+
+```{r data-grid, eval = real}
+# ------------------------------------------------------ 2/3. master grid + rasters
+padded_extent <- function(gdf, crs_target, pad = 90) {
+  e <- ext(project(vect(gdf), crs_target))
+  ext(e[1] - pad, e[2] + pad, e[3] - pad, e[4] + pad)
+}
+
+master_grid <- function(gdf, year = 2021) {
+  r <- rast(paste0("/vsicurl/", CCAP_BASE, CCAP_FILES[as.character(year)]))
+  crop(r, padded_extent(gdf, crs(r)), snap = "out")        # reads only the window
+}
+
+# crop the source to the grid's footprint (in the source CRS), then project
+warp_to_grid <- function(src, grid, method = "near") {
+  if (is.character(src)) src <- rast(src)
+  fp <- st_transform(st_as_sf(as.polygons(ext(grid), crs = crs(grid))), crs(src))
+  e <- ext(vect(fp))
+  src <- crop(src, ext(e[1] - 300, e[2] + 300, e[3] - 300, e[4] + 300), snap = "out")
+  project(src, grid, method = method)
+}
+
+landcover <- function(year, grid) warp_to_grid(paste0("/vsicurl/", CCAP_BASE, CCAP_FILES[as.character(year)]), grid)
+
+# Candidate download URLs: links to wetland-potential zips found on each host's listing page, then the
+# known file name on each host.
+wetpot_candidates <- function(dirs = WETPOT_DIRS, file = WETPOT_FILE) {
+  found <- unlist(lapply(dirs, function(d) {
+    txt <- tryCatch(content(GET(paste0(d, if (grepl("blob.core", d)) "index.html" else ""), UA, timeout(60)),
+                            "text", encoding = "UTF-8"), error = function(e) "")
+    h <- regmatches(txt, gregexpr('href="[^"]*wetland_potential[^"]*\\.zip"', txt, ignore.case = TRUE))[[1]]
+    h <- sub('^href="', "", sub('"$', "", h))
+    ifelse(grepl("^https?://", h), h, paste0(d, sub("^\\./", "", h)))
+  }))
+  unique(c(found, paste0(dirs, file)))
+}
+
+# Download to a temporary file; accept it only if the HTTP status is OK, it is big enough, and it is a
+# readable zip. Returns TRUE or a one-line reason.
+download_verified <- function(url, dest, min_bytes = 50e6) {
+  tmp <- paste0(dest, ".part"); on.exit(unlink(tmp), add = TRUE)
+  cat("  trying", url, "\n")
+  r <- tryCatch(GET(url, UA, write_disk(tmp, overwrite = TRUE), timeout(3600), if (interactive()) progress()),
+                error = function(e) e)
+  if (inherits(r, "error")) return(paste("connection failed:", conditionMessage(r)))
+  if (status_code(r) >= 400) return(paste("HTTP", status_code(r)))
+  sz <- file.size(tmp)
+  if (is.na(sz) || sz < min_bytes) return(sprintf("file too small (%s bytes); probably an error page", sz))
+  ok <- tryCatch(nrow(utils::unzip(tmp, list = TRUE)) > 0, error = function(e) FALSE)
+  if (!ok) return("downloaded file is not a valid zip")
+  file.rename(tmp, dest)
+  TRUE
+}
+
+# local_file: optional path to the wetland-potential zip, .tif or .img downloaded by hand.
+wetland_potential <- function(grid, local_file = "", min_bytes = 50e6) {
+  raw <- file.path(DATA, "wetpot"); dir.create(raw, recursive = TRUE, showWarnings = FALSE)
+  rasters <- function() list.files(raw, pattern = "\\.(tif|img)$", recursive = TRUE, full.names = TRUE)
+  if (nzchar(local_file)) {
+    if (grepl("\\.(tif|img)$", local_file, ignore.case = TRUE)) return(warp_to_grid(local_file, grid))
+    if (!length(rasters())) unzip(local_file, exdir = raw)
+  }
+  if (!length(rasters())) {                          # decided by extracted rasters, not by the folder existing
+    zf <- file.path(raw, WETPOT_FILE)
+    if (!file.exists(zf)) {
+      cat("downloading the C-CAP wetland potential layer (~370 MB) ...\n")
+      tried <- character()
+      for (u in wetpot_candidates()) {
+        res <- download_verified(u, zf, min_bytes)
+        if (isTRUE(res)) break
+        tried <- c(tried, sprintf("  %s -> %s", u, res))
+      }
+      if (!file.exists(zf))
+        stop("Could not download the wetland potential layer. Attempts:\n", paste(tried, collapse = "\n"),
+             "\nDownload it manually (", WETPOT_DIRS[1], ") and pass the file: wetland_potential(grid, local_file = \"<path>\")",
+             " or the wetpot_file parameter of the notebook.", call. = FALSE)
+    }
+    unzip(zf, exdir = raw)
+  }
+  f <- rasters(); f <- c(f[grepl("\\.tif$", f)], f[grepl("\\.img$", f)])
+  if (!length(f)) stop("the wetland potential zip contained no .tif or .img raster (", raw, ")", call. = FALSE)
+  warp_to_grid(f[1], grid)
+}
+
+# integer zone id per pixel: 1..Z inside HUC12s, NA outside
+zones_raster <- function(gdf, grid) {
+  g <- st_transform(gdf, crs(grid)); g$zid <- seq_len(nrow(g))
+  rasterize(vect(g), grid, field = "zid", background = NA)
+}
+```
+
+## Hydrologic soil groups (USDA SSURGO via Soil Data Access)
+
+```{r data-soil, eval = real}
+# --------------------------------------------------------------- 4. soils (HSG)
+sda_query <- function(query) {
+  r <- POST(SDA_URL, UA, body = list(format = "JSON+COLUMNNAME", query = query),
+            encode = "json", timeout(300))
+  stop_for_status(r)
+  t <- fromJSON(content(r, "text", encoding = "UTF-8"), simplifyVector = FALSE)$Table
+  if (is.null(t) || length(t) < 2) return(data.frame())
+  cols <- unlist(t[[1]])
+  rows <- lapply(t[-1], function(x) setNames(lapply(x, function(v) if (is.null(v)) NA_character_ else as.character(v)), cols))
+  do.call(rbind, lapply(rows, as.data.frame, stringsAsFactors = FALSE))
+}
+
+sda_tile <- function(xmin, ymin, xmax, ymax, depth = 0) {
+  wkt <- sprintf("POLYGON((%s %s,%s %s,%s %s,%s %s,%s %s))", xmin, ymin, xmax, ymin, xmax, ymax, xmin, ymax, xmin, ymin)
+  q <- paste0("SELECT mp.mupolygonkey, mp.mukey, ma.hydgrpdcd, mp.mupolygongeo.STAsText() AS wkt ",
+              "FROM mupolygon mp INNER JOIN muaggatt ma ON ma.mukey = mp.mukey ",
+              sprintf("WHERE mp.mupolygongeo.STIntersects(geometry::STGeomFromText('%s', 4326)) = 1", wkt))
+  tryCatch(sda_query(q), error = function(e) {
+    if (depth >= 3) stop(e)
+    xm <- (xmin + xmax) / 2; ym <- (ymin + ymax) / 2          # split into 4 and retry
+    do.call(rbind, list(sda_tile(xmin, ymin, xm, ym, depth + 1), sda_tile(xm, ymin, xmax, ym, depth + 1),
+                        sda_tile(xmin, ym, xm, ymax, depth + 1), sda_tile(xm, ym, xmax, ymax, depth + 1)))
+  })
+}
+
+# SSURGO dominant-condition hydrologic soil group on the master grid; 0 = no data
+hsg_raster <- function(gdf, grid, tile_deg = 0.05,
+                       cache = file.path(DATA, sprintf("ssurgo_%s.gpkg", paste(round(st_bbox(gdf), 3), collapse = "_")))) {
+  if (file.exists(cache)) {
+    polys <- st_read(cache, quiet = TRUE)
+  } else {
+    bb <- st_bbox(gdf); union <- st_union(gdf)
+    seen <- character(); recs <- list()
+    xs <- seq(bb["xmin"], bb["xmax"], by = tile_deg); ys <- seq(bb["ymin"], bb["ymax"], by = tile_deg)
+    for (i in seq_along(xs)) {
+      for (y in ys) {
+        tile <- st_as_sfc(st_bbox(c(xmin = xs[i], ymin = y, xmax = xs[i] + tile_deg, ymax = y + tile_deg), crs = st_crs(4326)))
+        if (!any(st_intersects(tile, union, sparse = FALSE))) next
+        d <- sda_tile(round(xs[i], 5), round(y, 5), round(xs[i] + tile_deg, 5), round(y + tile_deg, 5))
+        if (!nrow(d)) next
+        d <- d[!d$mupolygonkey %in% seen, , drop = FALSE]
+        seen <- c(seen, d$mupolygonkey); recs[[length(recs) + 1]] <- d
+      }
+      cat(sprintf("  SSURGO tiles: column %d/%d, %d polygons\n", i, length(xs), length(seen)))
+    }
+    d <- do.call(rbind, recs)
+    polys <- st_sf(mukey = d$mukey, hsg = d$hydgrpdcd, geometry = st_as_sfc(d$wkt, crs = 4326))
+    dir.create(DATA, showWarnings = FALSE); st_write(polys, cache, quiet = TRUE)
+  }
+  polys <- st_transform(polys, crs(grid))
+  polys$code <- ifelse(polys$hsg %in% names(HSG_CODE), HSG_CODE[as.character(polys$hsg)], 0L)
+  r <- rasterize(vect(polys), grid, field = "code", background = 0)
+  r
+}
+```
+
+## Design rainfall (NOAA Atlas 14)
+
+```{r data-rain, eval = real}
+# --------------------------------------------------------------- 5. rainfall
+.DUR_HOURS <- c(`5-min` = 5/60, `10-min` = 10/60, `15-min` = 15/60, `30-min` = .5, `60-min` = 1,
+                `2-hr` = 2, `3-hr` = 3, `6-hr` = 6, `12-hr` = 12, `24-hr` = 24, `2-day` = 48,
+                `3-day` = 72, `4-day` = 96, `7-day` = 168)
+
+# -> named list keyed by duration in hours; each element is a named numeric vector by ARI (years)
+parse_pfds <- function(text) {
+  ari <- NULL; out <- list()
+  for (line in strsplit(text, "\n")[[1]]) {
+    if (!grepl(":,", line, fixed = TRUE)) next
+    head <- trimws(sub(":,.*$", "", line)); vals <- sub("^[^:]*:,", "", line)
+    nums <- suppressWarnings(as.numeric(trimws(strsplit(vals, ",")[[1]])))
+    nums <- nums[!is.na(nums)]
+    if (!length(nums)) next
+    if (grepl("ARI", head)) ari <- as.integer(nums)
+    else if (head %in% names(.DUR_HOURS) && !is.null(ari)) out[[as.character(.DUR_HOURS[[head]])]] <- setNames(nums, ari)
+  }
+  if (!length(out)) stop("no depth table found in PFDS response")
+  out
+}
+
+fetch_pfds <- function(lat, lon, units = "metric") {
+  r <- http_get(PFDS_URL, query = list(lat = sprintf("%.4f", lat), lon = sprintf("%.4f", lon),
+                                       data = "depth", units = units, series = "pds"))
+  parse_pfds(content(r, "text", encoding = "UTF-8"))
+}
+
+# Design depths vary in space; at county scale a single depth is an assumption worth checking.
+pfds_spatial_check <- function(polys, durations = c("1", "24"), aris = c("100", "500")) {
+  pts <- st_transform(st_point_on_surface(st_transform(polys, 5070)), 4326); xy <- st_coordinates(pts)
+  rows <- lapply(seq_len(nrow(xy)), function(i) {
+    pf <- tryCatch(fetch_pfds(xy[i, 2], xy[i, 1]), error = function(e) NULL)
+    if (is.null(pf)) return(NULL)
+    v <- unlist(lapply(durations, function(d) pf[[d]][aris])); names(v) <- paste0(rep(durations, each = length(aris)), "h_", aris, "yr")
+    data.frame(name = polys$name[i], t(v), check.names = FALSE)
+  })
+  d <- do.call(rbind, rows)
+  if (!is.null(d)) {
+    rng <- sapply(d[-1], function(x) diff(range(x)) / median(x) * 100)
+    cat("PFDS depth range across", nrow(d), "polygons (% of median):", paste(names(rng), round(rng, 1), sep = " ", collapse = "; "), "\n")
+  }
+  d
+}
+```
+
+## Endpoint check
+
+Call `check_endpoints()` interactively before the first real run.
+
+```{r data-check, eval = real}
+# ------------------------------------------------------------ connectivity check
+check_endpoints <- function() {
+  tests <- list(
+    "WBD HUC12 layer" = function() http_get(sub("/query", "", WBD_URL, fixed = TRUE), list(f = "json")),
+    "C-CAP 2021 raster header" = function() stopifnot(status_code(HEAD(paste0(CCAP_BASE, CCAP_FILES[["2021"]]), UA)) < 400),
+    "C-CAP 1996 raster header" = function() stopifnot(status_code(HEAD(paste0(CCAP_BASE, CCAP_FILES[["1996"]]), UA)) < 400),
+    "Wetland potential zip (any host)" = function() {
+      st <- vapply(paste0(WETPOT_DIRS, WETPOT_FILE), function(u) tryCatch(status_code(HEAD(u, UA, timeout(60))), error = function(e) NA_integer_), integer(1))
+      print(st); stopifnot(any(st < 400, na.rm = TRUE)) },
+    "HCFCD watershed layer" = function() http_get(sub("/query", "", HCFCD_URL, fixed = TRUE), list(f = "json")),
+    "SDA query" = function() sda_query("SELECT TOP 1 mukey FROM mapunit"),
+    "PFDS CSV" = function() cat("    1h/100yr (mm):", fetch_pfds(29.80, -95.30)[["1"]][["100"]], "\n"))
+  for (n in names(tests)) {
+    res <- tryCatch({tests[[n]](); NULL}, error = function(e) conditionMessage(e))
+    cat(if (is.null(res)) "[ ok ] " else "[FAIL] ", n, if (!is.null(res)) paste0(": ", substr(res, 1, 120)), "\n", sep = "")
+  }
+}
+```
+
+## Synthetic inputs (self-test mode)
+
+```{r synthetic}
+synthetic_inputs <- function(seed = 0, n = 240, Z = 6) {
+  set.seed(seed)
+  zones <- rep(rep(seq_len(Z), each = n / Z), times = n)               # column-major fill: zones by column band
+  gradient <- seq(0.2, 0.8, length.out = Z)[zones]
+  N <- n * n
+  dev <- sample(DEVELOPED, N, TRUE); oth <- sample(c(6:13, 15, 21, 21), N, TRUE)
+  lulc <- ifelse(runif(N) < gradient * 0.8, dev, oth)
+  list(zones = as.integer(zones), names = paste0("zone_", seq_len(Z) - 1), lulc21 = as.integer(lulc),
+       lulc96 = as.integer(ifelse(runif(N) < 0.15, sample(7:9, N, TRUE), lulc)),
+       wetpot = as.integer(sample(0:9, N, TRUE)),
+       soil = as.integer(sample(0:6, N, TRUE, prob = c(.05, .1, .2, .25, .2, .1, .1))), pixel_area = 900,
+       group = rep(c("Watershed A", "Watershed B"), each = Z / 2))
+}
+
+SYNTH_CN <- local({
+  cn <- matrix(NA_real_, N_LU, 4)
+  v <- list(`2` = c(89, 92, 94, 95), `3` = c(77, 85, 90, 92), `4` = c(57, 72, 81, 86), `5` = c(39, 61, 74, 80),
+            `6` = c(67, 78, 85, 89), `7` = c(49, 69, 79, 84), `8` = c(30, 58, 71, 78), `9` = c(36, 60, 73, 79),
+            `10` = c(30, 55, 70, 77), `11` = c(32, 58, 72, 78), `12` = c(35, 56, 70, 77), `13` = c(30, 55, 70, 77),
+            `14` = c(35, 56, 70, 77), `15` = c(30, 58, 71, 78), `16` = c(30, 55, 70, 77), `17` = c(35, 56, 70, 77),
+            `18` = c(30, 58, 71, 78), `19` = c(50, 70, 80, 85), `20` = c(77, 86, 91, 94))   # ILLUSTRATIVE ONLY
+  for (k in names(v)) cn[as.integer(k) + 1L, ] <- v[[k]]
+  cn[RESTORED_CODE + 1L, ] <- cn[16, ]
+  cn
+})
+```
+
+# 4. Inputs
+
+```{r inputs}
+if (real) {
+  ws <- NULL; group <- NULL
+  if (params$study == "hcfcd") {
+    ws <- fetch_hcfcd_watersheds(local_file = params$hcfcd_file)
+    gdf <- if (params$zone_level == "watershed") ws else
+      fetch_huc12_in(ws, clip = isTRUE(params$huc12_clip), min_overlap_km2 = params$min_overlap_km2)
+  } else {
+    # If fetch_huc12() reports a name it cannot find, it prints WBD candidates. Either add an alias here,
+    # e.g. HUC12_ALIASES[["Goose Creek-Frontal Galveston Bay"]] <- "<WBD name from the list>",
+    # or set the huc12_codes parameter to a CSV with columns paper_name,huc12 (most reliable).
+    codes <- if (nzchar(params$huc12_codes)) {
+      h <- read.csv(params$huc12_codes, colClasses = "character"); setNames(h$huc12, h$paper_name)
+    } else NULL
+    gdf <- fetch_huc12(codes = codes)
+  }
+  gdf <- gdf[order(gdf$name), ]
+  if (params$study == "hcfcd" && params$zone_level != "watershed") group <- gdf$group
+  grid <- master_grid(gdf)
+  v <- function(r, fill) { x <- as.integer(values(r, mat = FALSE)); x[is.na(x)] <- fill; x }
+  inp <- list(zones = v(zones_raster(gdf, grid), 0L), names = gdf$name, lulc21 = v(grid, -1L),
+              lulc96 = v(landcover(1996, grid), -1L), wetpot = v(wetland_potential(grid, params$wetpot_file), 0L),
+              soil = v(hsg_raster(gdf, grid), 0L), pixel_area = prod(res(grid)), group = group)
+  storms <- PAPER_STORMS
+  if (params$rain == "pfds") {
+    cen <- st_coordinates(st_centroid(st_union(gdf)))
+    pf <- fetch_pfds(cen[2], cen[1])
+    storms <- c(`1h_1yr` = pf[["1"]][["1"]], `1h_100yr` = pf[["1"]][["100"]], `1h_500yr` = pf[["1"]][["500"]],
+                `24h_100yr` = pf[["24"]][["100"]], `24h_500yr` = pf[["24"]][["500"]])
+    if (!is.null(ws)) pfds_sp <- pfds_spatial_check(ws)   # how much design depth varies across the county
+  }
+  cn <- load_cn_table(params$cn_table, as.integer(params$restored_class))
+} else {
+  inp <- synthetic_inputs(); storms <- PAPER_STORMS; cn <- SYNTH_CN
+}
+zones <- inp$zones; zone_names <- inp$names; soil <- inp$soil; Z <- length(zone_names)
+lulc <- clean_lulc(inp$lulc21); check_cn_coverage(lulc, cn)
+storm_focus <- if ("1h_100yr" %in% names(storms)) "1h_100yr" else names(storms)[1]
+knitr::kable(data.frame(storm = names(storms), depth_mm = round(unlist(storms), 2)), row.names = FALSE)
+```
+
+## Domain coverage
+
+Open water and pixels without soil data are excluded from the model domain. This table shows how much of each subwatershed that removes. It matters for the denominators of every percentage in the paper.
+
+```{r coverage}
+inz <- zones >= 1; npx <- pmax(tabulate(zones[inz], Z), 1)
+cov <- data.frame(zone = zone_names, pixels = tabulate(zones[inz], Z),
+                  open_water_pct = tabulate(zones[inz & lulc < 0], Z) / npx * 100,
+                  soil_nodata_pct = tabulate(zones[inz & lulc >= 0 & soil == 0], Z) / npx * 100)
+top_n <- 25   # tables and labelled figures show at most this many zones; full results are in the CSVs
+if (Z > top_n) cat(sprintf("%d zones; mean open water %.1f%%, mean soil no-data %.1f%%. Showing the %d with the most excluded area.\n",
+                           Z, mean(cov$open_water_pct), mean(cov$soil_nodata_pct), top_n))
+knitr::kable(head(cov[order(-(cov$open_water_pct + cov$soil_nodata_pct)), ], top_n), digits = 1, row.names = FALSE)
+```
+
+# 5. Scenario redesign
+
+```{r scenarios-fn}
+# ================================================================== A. scenarios
+a_scenarios <- function(lulc_bau, wetpot, zones, soil, names, cn, storms, keep = c("WRS_full", "WRS_undeveloped")) {
+  Z <- length(names)
+  cb <- count_table(zones, lulc_bau, soil, Z)
+  m_full <- convertible(lulc_bau, wetpot); m_und <- convertible(lulc_bau, wetpot, TRUE)
+  # Scenario recipes are built one at a time and only `keep` rasters stay in memory: at county
+  # scale each scenario raster is ~50 MB, and there are 18 of them.
+  mk <- function(m, f = 1, order = "potential") { force(m); force(f); force(order)
+    function() apply_conversion(lulc_bau, m, f, wetpot, order) }
+  recipes <- list(WRS_full = mk(m_full), WRS_undeveloped = mk(m_und))
+  for (b in c("undev", "full")) {
+    m <- if (b == "undev") m_und else m_full
+    for (f in c(0.10, 0.25, 0.50, 0.75)) recipes[[sprintf("grad_%s_%d", b, round(f * 100))]] <- mk(m, f)
+    recipes[[sprintf("grad_%s_50_random", b)]] <- mk(m, 0.5, "random")
+  }
+  for (lo in 6:8) recipes[[sprintf("WRS_full_wp%dplus", lo)]] <- mk(convertible(lulc_bau, wetpot, wp_classes = lo:9))
+  valid <- zones >= 1 & lulc_bau >= 0 & soil >= 1 & soil <= 7
+  base_share <- wetland_share(lulc_bau, zones, soil, Z)
+  rows <- list(); scen <- list(); conv_pct <- numeric(); counts <- list()
+  for (sn in names(recipes)) {
+    l <- recipes[[sn]]()
+    cw <- count_table(zones, l, soil, Z)
+    conv_pct[sn] <- sum(l != lulc_bau & valid) / max(sum(valid), 1) * 100
+    or_pp <- wetland_share(l, zones, soil, Z) - base_share
+    if (sn %in% keep) { scen[[sn]] <- l; counts[[sn]] <- cw }
+    rm(l)
+    for (st in names(storms)) {
+      d <- metrics(cb, cw, cn, storms[[st]]); ls <- landscape(cb, cw, cn, storms[[st]])
+      d$OR_pp <- or_pp; d$zone <- names; d$scenario <- sn; d$storm <- st
+      d$landscape_BR_pp <- ls$BR_pp; d$landscape_cut_pct <- ls$runoff_cut_pct
+      rows[[length(rows) + 1]] <- d
+    }
+  }
+  invisible(gc())
+  list(df = do.call(rbind, rows), cb = cb, scen = scen, counts = counts, conv_pct = conv_pct)
+}
+```
+
+The scenarios compared are the paper's full scenario (`WRS_full`, now labelled an upper bound), an **undeveloped-land-only** scenario, restoration **gradients** (10-75% of the convertible area, highest wetland potential first, plus a random-order control), and **potential-class subsets** (classes 6-9, 7-9 and 8-9) that test the choice of classes 5-9.
+
+```{r scenarios}
+sc <- a_scenarios(lulc, inp$wetpot, zones, soil, zone_names, cn, storms)
+scn_df <- sc$df; cb <- sc$cb; scen <- sc$scen; cw <- sc$counts$WRS_full
+```
+
+```{r reproduction-fn}
+# ========================================================== reproduction check
+reproduction_check <- function(lulc_bau, zones, soil, names, storms) {
+  cat("\n=== REPRODUCTION CHECK against the manuscript ===\n")
+  n_valid <- sum(zones >= 1 & lulc_bau >= 0 & soil >= 1 & soil <= 7)
+  cat(sprintf("valid pixels: ours %s vs paper %s\n", format(n_valid, big.mark = ","), format(PAPER$n_pixels, big.mark = ",")))
+  err <- sapply(c("all", "land", "valid"), function(b) {
+    ex <- wetland_share(lulc_bau, zones, soil, length(names), b)
+    mean(sapply(seq_along(names), function(i) if (names[i] %in% names(PAPER$table2)) abs(ex[i] - PAPER$table2[[names[i]]][1]) else NA), na.rm = TRUE)
+  })
+  cat("Table-2 existing-wetland % mean abs error by denominator:", paste(names(err), round(err, 2), collapse = "  "), "\n")
+  cat("(smallest error suggests which denominator the paper used; large errors everywhere suggest a different\n",
+      "land-cover version/year - the 2021 file was re-issued in Dec 2024)\n")
+}
+```
+
+```{r reproduction}
+if (real && params$study == "paper15") reproduction_check(lulc, zones, soil, zone_names, storms)
+```
+
+## Dose-response and the cost of realism
+
+```{r fig-dose}
+conv_pct <- sc$conv_pct
+keep <- grepl("^grad_(full|undev)_(10|25|50|75)$|^WRS_full$|^WRS_undeveloped$", scn_df$scenario) &
+        !duplicated(scn_df[c("scenario", "storm")])
+d <- scn_df[keep, c("scenario", "storm", "landscape_cut_pct")]
+d$conv_pct <- conv_pct[d$scenario]
+d$set <- ifelse(grepl("undev", d$scenario), "undeveloped land only", "all potential wetland area")
+cols <- setNames(c("#1b9e77", "#d95f02", "#7570b3", "#e7298a", "#66a61e")[seq_along(storms)], names(storms))
+plot(NA, xlim = c(0, max(d$conv_pct) * 1.05), ylim = c(0, max(d$landscape_cut_pct) * 1.05),
+     xlab = "Study area converted to wetland (%)", ylab = "Landscape runoff reduction (%)")
+for (st in names(storms)) for (s in unique(d$set)) {
+  x <- d[d$storm == st & d$set == s, ]; x <- x[order(x$conv_pct), ]
+  lines(c(0, x$conv_pct), c(0, x$landscape_cut_pct), col = cols[st], type = "b", pch = 16,
+        lty = if (s == "undeveloped land only") 2 else 1)
+}
+legend("topleft", c(names(storms), "all potential area", "undeveloped only"),
+       col = c(cols, "black", "black"), lty = c(rep(1, length(storms)), 1, 2), pch = 16, bty = "n", cex = .8)
+```
+
+```{r tab-survival}
+a <- scn_df[scn_df$scenario == "WRS_full" & !duplicated(scn_df[c("scenario", "storm")]), c("storm", "landscape_cut_pct")]
+b <- scn_df[scn_df$scenario == "WRS_undeveloped" & !duplicated(scn_df[c("scenario", "storm")]), c("storm", "landscape_cut_pct")]
+tb <- data.frame(storm = a$storm, full_pct = a$landscape_cut_pct, undeveloped_only_pct = b$landscape_cut_pct)
+tb$share_of_benefit_surviving <- tb$undeveloped_only_pct / tb$full_pct
+knitr::kable(tb, digits = 3, row.names = FALSE, caption = "Runoff reduction if restoration is limited to land that is not already developed.")
+```
+
+## What was converted? Transition decomposition
+
+Avoided runoff is split by what each restored pixel was before. If most of the benefit comes from replacing developed land, it is also the least feasible part of the scenario.
+
+```{r decomposition-fn}
+a_decomposition <- function(lulc_bau, lulc_wrs, soil, zones, cn, P, pixel_area) {
+  ch <- lulc_bau != lulc_wrs & lulc_bau >= 0 & soil >= 1 & soil <= 7 & zones >= 1
+  av <- runoff_depth(P, cn_pixel(lulc_bau[ch], soil[ch], cn)) - runoff_depth(P, cn_pixel(lulc_wrs[ch], soil[ch], cn))
+  src <- lulc_bau[ch]; m3 <- av / 1000 * pixel_area
+  g <- data.frame(source_code = sort(unique(src)))
+  k <- as.character(g$source_code)
+  g$n_pixels <- as.integer(tapply(av, src, length)[k]); g$mean_avoided_mm <- as.numeric(tapply(av, src, mean)[k])
+  g$avoided_m3 <- as.numeric(tapply(m3, src, sum)[k])
+  g$area_km2 <- g$n_pixels * pixel_area / 1e6
+  g$share_of_avoided_pct <- g$avoided_m3 / sum(g$avoided_m3) * 100
+  g$developed <- g$source_code %in% DEVELOPED
+  g[order(-g$avoided_m3), ]
+}
+```
+
+```{r decomposition}
+P_ref <- storms[[storm_focus]]
+dec_full <- a_decomposition(lulc, scen$WRS_full, soil, zones, cn, P_ref, inp$pixel_area)
+dec_und  <- a_decomposition(lulc, scen$WRS_undeveloped, soil, zones, cn, P_ref, inp$pixel_area)
+par(mar = c(4, 10, 2, 1))
+barplot(rev(dec_full$share_of_avoided_pct), names.arg = rev(CCAP_NAMES[as.character(dec_full$source_code)]),
+        horiz = TRUE, las = 1, col = rev(ifelse(dec_full$developed, "#b2182b", "#4d9221")),
+        xlab = paste0("Share of avoided runoff (%), storm ", storm_focus), main = "Source land cover of restored pixels")
+legend("bottomright", c("developed", "not developed"), fill = c("#b2182b", "#4d9221"), bty = "n")
+knitr::kable(dec_full[, c("source_code", "area_km2", "mean_avoided_mm", "share_of_avoided_pct", "developed")], digits = 2, row.names = FALSE)
+```
+
+## Hindcast 1996-2021
+
+Applying today's soils and rainfall to the 1996 land cover turns the land-cover-change section into a quantified result: how much retention has already been lost to development.
+
+```{r hindcast-fn}
+a_hindcast <- function(l96, l21, zones, soil, names, cn, storms) {
+  ok <- l96 >= 0 & l21 >= 0
+  Z <- length(names)
+  ca <- count_table(zones, ifelse(ok, l96, -1L), soil, Z); cb <- count_table(zones, ifelse(ok, l21, -1L), soil, Z)
+  do.call(rbind, lapply(names(storms), function(st) {
+    d <- metrics(cb, ca, cn, storms[[st]])           # "BAU" slot = 2021, "WRS" slot = 1996
+    data.frame(zone = names, storm = st, retention_1996 = d$R_wrs, retention_2021 = d$R_bau,
+               loss_pp = -d$BR_pp, runoff_increase_pct = -d$runoff_cut_pct)
+  }))
+}
+```
+
+```{r hindcast}
+hind <- if (!is.null(inp$lulc96)) a_hindcast(clean_lulc(inp$lulc96), lulc, zones, soil, zone_names, cn, storms) else NULL
+if (!is.null(hind)) {
+  h <- hind[hind$storm == storm_focus, ]; h <- tail(h[order(h$loss_pp), ], top_n)
+  par(mar = c(4, 14, 2, 1))
+  barplot(h$loss_pp, names.arg = h$zone, horiz = TRUE, las = 1, cex.names = .7, col = "grey40",
+          xlab = paste0("Retention lost since 1996 (percentage points), storm ", storm_focus),
+          main = if (Z > top_n) sprintf("%d largest losses of %d zones", top_n, Z) else "")
+}
+```
+
+# 6. Uncertainty
+
+## One-at-a-time sensitivity
+
+Curve numbers are varied by +/-5-20%, dual soils are resolved as all-drained, half, or all-undrained (D), the initial-abstraction ratio is changed, and antecedent moisture is shifted to dry (AMC I) or wet (AMC III). The question is whether the **sign** and the **ranking** of benefits survive.
+
+```{r oat-fn}
+# ============================================================ B. uncertainty
+a_oat <- function(cb, cw, cn, storms) {
+  Z <- dim(cb)[1]
+  V <- list(list("base", cn, list()))
+  for (s in c(0.8, 0.9, 0.95, 1.05, 1.1, 1.2)) V[[length(V) + 1]] <- list(sprintf("cn_x%.2f", s), cn, list(cn_scale = rep(s, N_LU)))
+  V <- c(V, list(list("dual_all_D", cn, list(p_drained = rep(0, Z))), list("dual_half", cn, list(p_drained = rep(.5, Z))),
+                 list("dual_all_drained", cn, list(p_drained = rep(1, Z))),
+                 list("lambda_0.05", cn, list(lam = 0.05)), list("lambda_0.10", cn, list(lam = 0.10)),
+                 list("AMC_I_dry", amc_convert(cn, "I"), list()), list("AMC_III_wet", amc_convert(cn, "III"), list())))
+  rows <- list()
+  for (st in names(storms)) {
+    P <- storms[[st]]; base <- NULL
+    for (v in V) {
+      d <- do.call(metrics, c(list(cb, cw, v[[2]], P), v[[3]]))
+      if (v[[1]] == "base") base <- d
+      rows[[length(rows) + 1]] <- data.frame(variant = v[[1]], storm = st,
+        rank_rho_vs_base = spearman(d$BR_pp, base$BR_pp), zones_with_runoff_cut = sum(d$runoff_cut_pct > 0),
+        landscape_BR_pp = do.call(landscape, c(list(cb, cw, v[[2]], P), v[[3]]))$BR_pp,
+        min_zone_BR_pp = min(d$BR_pp), max_zone_BR_pp = max(d$BR_pp))
+    }
+  }
+  do.call(rbind, rows)
+}
+```
+
+```{r oat}
+oat <- a_oat(cb, cw, cn, storms)
+o <- oat[oat$storm == storm_focus, ]
+par(mar = c(4, 9, 2, 1))
+dotchart(setNames(o$landscape_BR_pp, o$variant), pch = 16, xlab = paste0("Landscape retention gain (pp), storm ", storm_focus))
+knitr::kable(aggregate(cbind(min_rank_rho = rank_rho_vs_base) ~ storm, oat[oat$variant != "base", ], min), digits = 3,
+             caption = "Lowest rank correlation with the baseline ranking of subwatersheds across all variants.")
+```
+
+## Monte Carlo uncertainty
+
+Curve numbers are shifted by a class-level multiplicative factor (shared between BAU and WRS so that errors stay correlated), and the share of dual-soil area behaving as drained is drawn per subwatershed. Restored wetlands have their own code, so their CN uncertainty is independent of existing wetlands.
+
+```{r mc-fn}
+a_mc <- function(cb, cw, names, cn, storms, n_draws, cn_rel, seed = 0) {
+  rows <- list(); draws <- list()
+  for (st in names(storms)) {
+    P <- storms[[st]]
+    mc <- monte_carlo(cb, cw, cn, P, n_draws, cn_rel, "random", seed)
+    base <- metrics(cb, cw, cn, P)$BR_pp
+    rho <- rank_stability(mc$BR, base); ptop <- p_top_k(mc$BR, 3)
+    draws[[st]] <- mc$BR
+    rows[[st]] <- data.frame(storm = st, zone = names, BR_base_pp = base,
+      BR_median = apply(mc$BR, 2, median), BR_p05 = apply(mc$BR, 2, quantile, 0.05, names = FALSE),
+      BR_p95 = apply(mc$BR, 2, quantile, 0.95, names = FALSE),
+      P_runoff_reduced = colMeans(mc$rel_runoff_cut > 0), P_top3 = ptop,
+      median_rank_rho = median(rho, na.rm = TRUE))
+  }
+  list(df = do.call(rbind, rows), draws = draws)
+}
+```
+
+```{r monte-carlo}
+mc <- a_mc(cb, cw, zone_names, cn, storms, params$draws, params$cn_rel)
+m <- mc$df[mc$df$storm == storm_focus, ]; m <- tail(m[order(m$BR_base_pp), ], top_n); y <- seq_len(nrow(m))
+par(mar = c(4, 14, 2, 1))
+plot(m$BR_median, y, xlim = range(m$BR_p05, m$BR_p95), yaxt = "n", pch = 16, ylab = "",
+     xlab = paste0("Retention gain BR (pp): median and 5-95% interval, storm ", storm_focus))
+segments(m$BR_p05, y, m$BR_p95, y); points(m$BR_base_pp, y, pch = 4, col = "red")
+axis(2, at = y, labels = m$zone, las = 1, cex.axis = .7); legend("bottomright", c("MC median", "baseline"), pch = c(16, 4), col = c("black", "red"), bty = "n")
+knitr::kable(m[order(-m$BR_base_pp), c("zone", "BR_base_pp", "BR_p05", "BR_p95", "P_runoff_reduced", "P_top3")], digits = 3, row.names = FALSE,
+             caption = if (Z > top_n) sprintf("The %d zones with the largest baseline BR (of %d).", top_n, Z) else NULL)
+```
+
+# 7. OR-BR framework robustness
+
+*Opportunity for Restoration* (OR) is the percentage-point increase in wetland share; *Benefit of Restoration* (BR) is the percentage-point gain in mean retention. Because BR scales with how much area is converted, OR and BR are collinear by construction. The efficiency version (`BR_per_OR`, retention gained per point of wetland added) separates efficiency from extent. Classifications are compared under alternative thresholds (median, mean, tercile), leave-one-out, a bootstrap over subwatersheds, exclusion of open-water-dominated subwatersheds, the efficiency definition, and the Monte Carlo draws.
+
+```{r orbr-fn}
+# ============================================================ C. OR-BR framework
+classify <- function(OR, BR, mode = "median") {
+  th <- switch(mode, median = c(median(OR), median(BR)), mean = c(mean(OR), mean(BR)),
+               tercile = c(quantile(OR, 2/3, names = FALSE), quantile(BR, 2/3, names = FALSE)))
+  hi_o <- OR >= th[1]; hi_b <- BR >= th[2]
+  ifelse(hi_o & hi_b, "HH", ifelse(!hi_o & hi_b, "LH", ifelse(hi_o & !hi_b, "HL", "LL")))
+}
+
+a_orbr <- function(scn_df, names, draws, water_share, water_thresh = 0.2) {
+  d <- scn_df[scn_df$scenario == "WRS_full", ]; Z <- length(names); rows <- list()
+  for (st in unique(d$storm)) {
+    s <- d[d$storm == st, ]; OR <- s$OR_pp; BR <- s$BR_pp; eff <- BR / pmax(OR, 1e-9)
+    base <- classify(OR, BR)
+    out <- data.frame(zone = names, storm = st, OR_pp = OR, BR_pp = BR, BR_per_OR = eff, class_median = base,
+                      class_mean = classify(OR, BR, "mean"), class_tercile = classify(OR, BR, "tercile"),
+                      class_efficiency = classify(OR, eff))
+    flips <- numeric(Z)
+    for (k in seq_len(Z)) { keep <- seq_len(Z) != k; flips[keep] <- flips[keep] + (classify(OR[keep], BR[keep]) != base[keep]) }
+    out$LOO_changes <- flips
+    keep <- water_share < water_thresh; lab <- rep("excl", Z); lab[keep] <- classify(OR[keep], BR[keep])
+    out$class_no_openwater_zones <- lab
+    set.seed(1); hh <- numeric(Z); n_b <- 1000
+    for (b in seq_len(n_b)) { ix <- sample.int(Z, Z, TRUE); hh <- hh + (OR >= median(OR[ix]) & BR >= median(BR[ix])) }
+    out$P_HH_bootstrap <- hh / n_b
+    if (!is.null(draws[[st]])) {
+      lab_d <- t(apply(draws[[st]], 1, function(b) classify(OR, b)))
+      for (cl in c("HH", "LH", "HL", "LL")) out[[paste0("P_", cl, "_mc")]] <- colMeans(lab_d == cl)
+    }
+    rows[[st]] <- out
+  }
+  res <- do.call(rbind, rows); rownames(res) <- NULL
+  cons <- sapply(names, function(z) { t <- sort(table(res$class_median[res$zone == z]), decreasing = TRUE)
+                                      if (t[1] >= 2) names(t)[1] else "mixed" })
+  res$consensus_2of3 <- cons[res$zone]
+  res
+}
+```
+
+```{r orbr}
+orbr <- a_orbr(scn_df, zone_names, mc$draws, cov$open_water_pct / 100)
+r <- orbr[orbr$storm == storm_focus, ]
+class_col <- c(HH = "#1a9850", LH = "#4575b4", HL = "#fdae61", LL = "grey60")
+par(mar = c(4.5, 4.5, 2, 1))
+pad <- function(x) range(x) + c(-1, 1) * 0.12 * max(diff(range(x)), 1e-9)
+plot(r$OR_pp, r$BR_pp, pch = 21, bg = class_col[r$class_median], xlim = pad(r$OR_pp), ylim = pad(r$BR_pp),
+     cex = 1 + 2 * (if ("P_HH_mc" %in% names(r)) r$P_HH_mc else 0.5),
+     xlab = "Opportunity for Restoration, OR (pp)", ylab = "Benefit of Restoration, BR (pp)",
+     main = paste0("Median-threshold classes, storm ", storm_focus, " (point size = P[HH] under CN uncertainty)"), cex.main = .8)
+abline(v = median(r$OR_pp), h = median(r$BR_pp), lty = 3)
+lab <- if (Z <= 20) seq_len(nrow(r)) else head(order(-(if ("P_HH_mc" %in% names(r)) r$P_HH_mc else r$BR_pp)), 12)
+text(r$OR_pp[lab], r$BR_pp[lab], substr(r$zone[lab], 1, 18), pos = 3, cex = .6)
+legend("bottomright", names(class_col), pt.bg = class_col, pch = 21, bty = "n")
+cols_show <- intersect(c("zone", "OR_pp", "BR_pp", "BR_per_OR", "class_median", "class_tercile", "class_efficiency",
+                         "LOO_changes", "P_HH_mc", "P_HH_bootstrap", "consensus_2of3"), names(r))
+knitr::kable(head(r[order(-r$P_HH_mc), cols_show], top_n), digits = 3, row.names = FALSE)
+```
+
+```{r orbr-map, eval = real, fig.height = 7}
+# Map of median-threshold classes; HCFCD watershed outlines when running at county scale
+if (real) {
+  cls <- r$class_median[match(gdf$name, r$zone)]
+  par(mar = c(1, 1, 2, 1))
+  plot(st_geometry(gdf), col = class_col[cls], border = "white", lwd = .3,
+       main = paste0("OR-BR class by zone, storm ", storm_focus))
+  if (!is.null(ws)) plot(st_geometry(ws), add = TRUE, border = "black", lwd = 1.1)
+  legend("bottomleft", names(class_col), fill = class_col, bty = "n", cex = .8)
+}
+```
+
+# 7b. Results by HCFCD watershed
+
+When the analysis units are HUC12s grouped into HCFCD watersheds, results are also pooled to the watershed level by summing the pixel-count tables. This is exact: it equals running the model on each watershed's pixels directly.
+
+```{r groups-fn}
+# ------------------------------------------------- aggregation to management units
+# Sum zone count tables into groups (e.g. HUC12s -> HCFCD watersheds). Exact: pooled pixels.
+group_counts <- function(cnt, gid, G) {
+  d <- dim(cnt); m <- matrix(cnt, d[1], d[2] * d[3])
+  g <- rowsum(m, factor(gid, levels = seq_len(G)), reorder = TRUE)
+  array(g, dim = c(G, d[2], d[3]))
+}
+share_from_counts <- function(cnt) {
+  wet <- c(WETLAND, RESTORED_CODE) + 1L
+  apply(cnt[, wet, , drop = FALSE], 1, sum) / pmax(apply(cnt, 1, sum), 1) * 100
+}
+a_groups <- function(cb, counts, group, cn, storms) {
+  gnames <- sort(unique(group)); gid <- match(group, gnames); G <- length(gnames)
+  gb <- group_counts(cb, gid, G)
+  do.call(rbind, lapply(names(counts), function(sn) {
+    gw <- group_counts(counts[[sn]], gid, G)
+    do.call(rbind, lapply(names(storms), function(st) {
+      d <- metrics(gb, gw, cn, storms[[st]])
+      d$OR_pp <- share_from_counts(gw) - share_from_counts(gb)
+      d$n_zones <- as.integer(table(factor(gid, levels = seq_len(G))))
+      d$valid_km2 <- apply(gb, 1, sum) * PIXEL_AREA / 1e6
+      d$class_median <- if (G >= 4) classify(d$OR_pp, d$BR_pp) else NA
+      cbind(group = gnames, scenario = sn, storm = st, d)
+    }))
+  }))
+}
+```
+
+```{r groups}
+has_groups <- !is.null(inp$group)
+if (has_groups) {
+  grp <- a_groups(cb, sc$counts, inp$group, cn, storms)
+  gf <- grp[grp$scenario == "WRS_full" & grp$storm == storm_focus, ]
+  gu <- grp[grp$scenario == "WRS_undeveloped" & grp$storm == storm_focus, ]
+  gtab <- data.frame(watershed = gf$group, n_zones = gf$n_zones, valid_km2 = gf$valid_km2, OR_pp = gf$OR_pp,
+                     BR_pp = gf$BR_pp, runoff_cut_full_pct = gf$runoff_cut_pct,
+                     runoff_cut_undeveloped_pct = gu$runoff_cut_pct[match(gf$group, gu$group)], class_median = gf$class_median)
+  gtab$share_surviving <- gtab$runoff_cut_undeveloped_pct / gtab$runoff_cut_full_pct
+  gtab <- gtab[order(-gtab$runoff_cut_full_pct), ]
+}
+```
+
+```{r groups-table}
+if (has_groups) knitr::kable(gtab, digits = 2, row.names = FALSE,
+                             caption = paste0("Watershed-level results, storm ", storm_focus, " (full scenario vs undeveloped land only)."))
+```
+
+```{r groups-fig, fig.height = 5.5}
+if (has_groups) {
+  par(mar = c(4, 13, 2, 1))
+  mat <- t(as.matrix(gtab[nrow(gtab):1, c("runoff_cut_undeveloped_pct", "runoff_cut_full_pct")]))
+  barplot(mat, beside = TRUE, horiz = TRUE, las = 1, names.arg = gtab$watershed[nrow(gtab):1], cex.names = .7,
+          col = c("#4d9221", "grey60"), xlab = paste0("Runoff reduction (%), storm ", storm_focus))
+  legend("bottomright", c("all potential area", "undeveloped only"), fill = c("grey60", "#4d9221"), bty = "n", cex = .8)
+}
+```
+
+# 8. Storms and response curve
+
+```{r resp-fn}
+# ========================================================= D. storms & response curve
+a_response_curve <- function(cb, cw_by_scn, cn, grid = exp(seq(log(25), log(1000), length.out = 21))) {
+  do.call(rbind, lapply(names(cw_by_scn), function(sn) do.call(rbind, lapply(grid, function(P) {
+    ls <- landscape(cb, cw_by_scn[[sn]], cn, P)
+    data.frame(scenario = sn, P_mm = P, landscape_BR_pp = ls$BR_pp, landscape_cut_pct = ls$runoff_cut_pct,
+               R_bau = ls$R_bau, R_wrs = ls$R_wrs)
+  }))))
+}
+```
+
+```{r response-curve}
+resp <- a_response_curve(cb, sc$counts, cn)
+plot(NA, xlim = range(resp$P_mm), ylim = c(0, max(resp$landscape_cut_pct)), log = "x",
+     xlab = "Storm depth (mm, log scale)", ylab = "Landscape runoff reduction (%)")
+for (s in unique(resp$scenario)) lines(resp$P_mm[resp$scenario == s], resp$landscape_cut_pct[resp$scenario == s],
+                                       lty = if (s == "WRS_full") 1 else 2, lwd = 2)
+abline(v = unlist(storms), col = "grey70", lty = 3); text(unlist(storms), par("usr")[4], names(storms), srt = 90, adj = c(1.1, -.3), cex = .6, col = "grey40")
+legend("topright", c("all potential area", "undeveloped only"), lty = c(1, 2), lwd = 2, bty = "n")
+```
+
+The shape of this curve is a property of the curve-number method (initial abstraction is a fixed fraction of storage), so it explains why modelled gains can grow with storm size. It should be reported as a property of the method, not as a physical finding.
+
+# 9. Pre-specified robustness criteria
+
+The thresholds below were fixed before any real result existed. Failing a criterion is a finding: narrow the claim accordingly (for example, "ranking robust for the top tier only").
+
+```{r criteria}
+summ <- lapply(setNames(names(storms), names(storms)), function(st) {
+  mm <- mc$df[mc$df$storm == st, ]; oo <- oat[oat$storm == st & oat$variant != "base", ]
+  fu <- scn_df[scn_df$scenario == "WRS_full" & scn_df$storm == st, ]
+  un <- scn_df[scn_df$scenario == "WRS_undeveloped" & scn_df$storm == st, ]; rr <- orbr[orbr$storm == st, ]
+  list(sign_min_P_runoff_reduced = min(mm$P_runoff_reduced), median_rank_rho_mc = mm$median_rank_rho[1],
+       min_rank_rho_oat = min(oo$rank_rho_vs_base, na.rm = TRUE),
+       landscape_cut_full_pct = fu$landscape_cut_pct[1], landscape_cut_undeveloped_pct = un$landscape_cut_pct[1],
+       share_of_benefit_surviving_undeveloped = un$landscape_cut_pct[1] / fu$landscape_cut_pct[1],
+       share_zones_same_class_median_vs_tercile = mean(rr$class_median == rr$class_tercile),
+       share_zones_same_class_median_vs_efficiency = mean(rr$class_median == rr$class_efficiency))
+})
+thr <- c(sign = 0.95, rank_mc = 0.80, rank_oat = 0.80, class = 0.70)
+crit <- do.call(rbind, lapply(names(summ), function(st) { s <- summ[[st]]
+  data.frame(storm = st,
+    criterion = c("Sign: min P(runoff reduced) across subwatersheds", "Ranking: median Spearman rho across MC draws",
+                  "Ranking: min Spearman rho across one-at-a-time variants", "Classes: share unchanged, median vs tercile thresholds"),
+    value = c(s$sign_min_P_runoff_reduced, s$median_rank_rho_mc, s$min_rank_rho_oat, s$share_zones_same_class_median_vs_tercile),
+    threshold = thr, stringsAsFactors = FALSE) }))
+crit$pass <- crit$value >= crit$threshold
+knitr::kable(crit, digits = 3, row.names = FALSE)
+```
+
+Not a pass/fail criterion, but the key realism statistic: for `storm_focus` the share of the full-scenario benefit that survives when restoration is limited to undeveloped land is **`r round(100 * summ[[storm_focus]]$share_of_benefit_surviving_undeveloped, 1)`%**.
+
+# 10. Write outputs
+
+```{r write-outputs}
+# Synthetic runs write to a separate, clearly named folder so they can never be mistaken for real results
+outdir <- if (real) params$outdir else paste0(params$outdir, "_SYNTHETIC_selftest")
+dir.create(outdir, showWarnings = FALSE)
+w <- function(x, f) write.csv(x, file.path(outdir, f), row.names = FALSE)
+jsonlite::write_json(list(mode = params$mode, synthetic = !real, study = params$study, zone_level = params$zone_level,
+                          n_zones = Z, zone_examples = head(zone_names, 3), storms = as.list(storms), knit_time = format(Sys.time())),
+                     file.path(outdir, "00_RUN_INFO.json"), auto_unbox = TRUE, pretty = TRUE)
+w(cov, "00_coverage.csv"); w(scn_df, "01_scenarios.csv")
+w(dec_full, "02_decomposition_full.csv"); w(dec_und, "02_decomposition_undeveloped.csv")
+if (!is.null(hind)) w(hind, "03_hindcast_1996_2021.csv")
+w(oat, "04_sensitivity_oat.csv"); w(mc$df, "05_monte_carlo.csv"); saveRDS(mc$draws, file.path(outdir, "05_monte_carlo_draws.rds"))
+if (exists("grp")) w(grp, "10_groups.csv"); if (exists("pfds_sp") && !is.null(pfds_sp)) w(pfds_sp, "11_pfds_spatial.csv")
+w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")
+jsonlite::write_json(summ, file.path(outdir, "08_summary.json"), auto_unbox = TRUE, pretty = TRUE)
+list.files(outdir)
+```
+
+# Provenance
+
+```{r provenance}
+if (real) print(list(land_cover_files = CCAP_FILES, wetland_potential = basename(WETPOT_ZIP), knit_time = format(Sys.time())))
+sessionInfo()
+```
