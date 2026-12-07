@@ -93,8 +93,9 @@ Real-run progress on the author's machine, study = hcfcd:
 
 ## Open questions for the authors (do not decide these silently)
 - `restored_class`: which C-CAP class did the paper assign to restored pixels? (default 15)
-- Aquatic beds (22, 23): the authors' table gives them CN = 1, so they are modelled (not counted as
-  wetland). Confirm that matches the paper.
+- Aquatic beds (22, 23) and unconsolidated shore (19): the authors' table gives them CN = 1, so they are
+  modelled but not counted as wetland. Per the authors (2026-12-07) only classes 13-18 are wetland, and 19,
+  22, 23 are excluded from conversion in the WRS (`NONCONVERTIBLE`).
 - Figure 4 maximum retention 1.000: explained by wetland CN = 1 in the authors' table (resolved).
 - Wetland CN uncertainty: confirm the anchor class (`wet_cn_anchor`, default 8 grassland) and range
   (`wet_unc_max`, default 1 = up to fully anchor-like). These defaults were chosen by Claude, not the authors.

@@ -18,10 +18,10 @@ lucode,name,ccap_group,pipeline_role,cn_row_needed
 16,Estuarine Forested Wetland,Wetland,modelled; existing wetland,yes
 17,Estuarine Scrub/Shrub Wetland,Wetland,modelled; existing wetland,yes
 18,Estuarine Emergent Wetland,Wetland,modelled; existing wetland,yes
-19,Unconsolidated Shore,Barren,modelled,yes
+19,Unconsolidated Shore,Barren,modelled; not converted in WRS,yes
 20,Bare Land,Barren,modelled,yes
 21,Open Water,Water,excluded (open water),no
-22,Palustrine Aquatic Bed,Water,modelled (not counted as wetland),yes if present
-23,Estuarine Aquatic Bed,Water,modelled (not counted as wetland),yes if present
+22,Palustrine Aquatic Bed,Water,modelled (not counted as wetland); not converted in WRS,yes if present
+23,Estuarine Aquatic Bed,Water,modelled (not counted as wetland); not converted in WRS,yes if present
 24,Tundra,Other,not present in Texas,no
 25,Perennial Ice/Snow,Other,not present in Texas,no

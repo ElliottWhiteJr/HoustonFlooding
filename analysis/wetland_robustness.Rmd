@@ -222,6 +222,7 @@ knitr::kable(data.frame(storm = names(P), P_mm = P,
 # ------------------------------------------------------------- C-CAP class codes
 DEVELOPED <- 2:5
 WETLAND <- 13:18
+NONCONVERTIBLE <- c(19L, 22L, 23L)   # unconsolidated shore and aquatic beds: never converted to restored wetland
 WATER <- 21L
 RESTORED_CODE <- 100L            # restored wetland gets its OWN CN row / own Monte Carlo draw
 WP_CLASSES <- 5:9
@@ -283,12 +284,12 @@ check_cn_coverage <- function(lulc, cn) {
 }
 ```
 
-Scenario construction. A *convertible* pixel is a wetland-potential pixel (classes 5-9) that is not already wetland; the undeveloped-only variant additionally excludes developed classes. `apply_conversion()` can restore a fraction of the set, ordered by wetland-potential class (highest first) or at random.
+Scenario construction. A *convertible* pixel is a wetland-potential pixel (classes 5-9) that is not already wetland (13-18), unconsolidated shore (19) or an aquatic bed (22, 23); the undeveloped-only variant additionally excludes developed classes. `apply_conversion()` can restore a fraction of the set, ordered by wetland-potential class (highest first) or at random.
 
 ```{r scenario-fns}
 # ===================================================================== scenarios
 convertible <- function(lulc, wetpot, undeveloped_only = FALSE, wp_classes = WP_CLASSES) {
-  m <- wetpot %in% wp_classes & lulc >= 0 & !(lulc %in% WETLAND)
+  m <- wetpot %in% wp_classes & lulc >= 0 & !(lulc %in% c(WETLAND, NONCONVERTIBLE))
   if (undeveloped_only) m <- m & !(lulc %in% DEVELOPED)
   m
 }
