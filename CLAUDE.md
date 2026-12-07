@@ -20,7 +20,15 @@ a generator script that is not part of this repo.)
 Per pixel: S = 25400/CN − 254 (mm); Ia = λS with λ = 0.2; Q = (P − Ia)² / (P + (1−λ)S) if P > Ia else 0;
 retention R = 1 − Q/P. Pixels do not interact, so all results are computed from count tables
 [zone × land cover × soil]; this is exact and makes Monte Carlo cheap. Validation: CN = 95 reproduces
-the manuscript's Figure 4 minimum retention values (0.267, 0.110, 0.087).
+the manuscript's Figure 4 minimum retention values (0.267, 0.110, 0.087). Curve numbers are clamped to
+[1, 98] in `make_lut()` (lower bound lowered from 30 because the authors' table gives wetlands CN = 1,
+which also reproduces Figure 4's maximum retention 1.000).
+
+Uncertainty: non-wetland classes get a multiplicative ±`cn_rel` draw. Wetland classes 13–18 and restored
+wetlands (100) instead move a fraction f ~ U(0, `wet_unc_max`) of the way from their CN to the CN of
+`wet_cn_anchor` (default 8, grassland) on the same soil group (`wetland_cn()`), drawn independently per
+class. One-at-a-time variants with `family = "wetland_cn"` (25/50/100% for all wetlands; 50/100% for
+restored only) are reported separately and are NOT part of the pre-specified OAT criterion.
 
 ## Conventions
 - Land-cover codes 0–127 (row = code + 1 in CN matrices); −1 = excluded pixel. Open water (21),
@@ -55,14 +63,17 @@ Real-run progress on the author's machine, study = hcfcd:
 - Next to verify live: wetland-potential download (rewritten to try three NOAA hosts with
   verification; tested only against a local server), C-CAP 1996, SSURGO tiling via Soil Data Access
   (largest and slowest step), PFDS if rain = pfds.
-- `analysis/cn_table.csv` is still an empty template.
+- `analysis/cn_table.csv` filled from the table supplied by the authors (wetlands, shore, water and aquatic
+  beds CN = 1).
 - The results the author shared earlier were synthetic (self-test), not real. No real results yet.
 
 ## Open questions for the authors (do not decide these silently)
 - `restored_class`: which C-CAP class did the paper assign to restored pixels? (default 15)
-- Aquatic beds (22, 23): give them curve numbers, or treat them as open water?
-- Figure 4 reports maximum retention 1.000 under the 500-year storm, which needs some CN ≲ 23. Check
-  the original biophysical table.
+- Aquatic beds (22, 23): the authors' table gives them CN = 1, so they are modelled (not counted as
+  wetland). Confirm that matches the paper.
+- Figure 4 maximum retention 1.000: explained by wetland CN = 1 in the authors' table (resolved).
+- Wetland CN uncertainty: confirm the anchor class (`wet_cn_anchor`, default 8 grassland) and range
+  (`wet_unc_max`, default 1 = up to fully anchor-like). These defaults were chosen by Claude, not the authors.
 - Which denominator did the paper use for Table 2 wetland shares? (The reproduction check in paper15
   mode compares three.)
 - paper15 mode: "Goose Creek-Frontal Galveston Bay" is not found under that name in the current WBD;

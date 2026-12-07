@@ -27,9 +27,9 @@ The model and analyses use base R only. Peak memory at county scale is about 1.5
 
 ## Before a real run
 
-1. **Fill in `analysis/cn_table.csv`** (columns `lucode,name,cn_a,cn_b,cn_c,cn_d`) with curve numbers from
-   the OpenNSPECT Technical Guide v1.2 table used in the original study. Every land-cover class present
-   in the study area needs a row; open water (21) does not. `analysis/ccap_classes.csv` lists all C-CAP
+1. `analysis/cn_table.csv` (columns `lucode,name,cn_a,cn_b,cn_c,cn_d`) holds the curve numbers supplied
+   by the authors. Every land-cover class present in the study area needs a row; open water (21) does not.
+   Wetlands have CN = 1, so curve numbers are clamped to [1, 98], not [30, 98]. `analysis/ccap_classes.csv` lists all C-CAP
    codes and how the pipeline treats each.
 2. Confirm `restored_class` (default 15, palustrine emergent wetland): the class given to restored pixels.
 
@@ -45,7 +45,9 @@ The model and analyses use base R only. Peak memory at county scale is about 1.5
 | `cn_table` | `cn_table.csv` | curve-number table |
 | `restored_class` | `15` | C-CAP class for restored wetlands |
 | `rain` | `paper` | `paper` (1-h design depths) or `pfds` (NOAA Atlas 14, adds 24-h storms) |
-| `draws`, `cn_rel` | `1000`, `0.10` | Monte Carlo draws and ± relative curve-number uncertainty |
+| `draws`, `cn_rel` | `1000`, `0.10` | Monte Carlo draws and ± relative curve-number uncertainty (non-wetland classes) |
+| `wet_unc_max` | `1.0` | wetland CN uncertainty: each wetland class moves a fraction f ~ U(0, `wet_unc_max`) of the way to the anchor class CN (0 = off) |
+| `wet_cn_anchor` | `8` | C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous; to be confirmed) |
 | `huc12_codes` | `""` | `paper15`: CSV `paper_name,huc12` to select subwatersheds by code |
 | `hcfcd_file`, `wetpot_file` | `""` | local files if the county GIS or NOAA downloads fail |
 

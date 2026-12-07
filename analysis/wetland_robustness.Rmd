@@ -13,7 +13,9 @@ params:
   restored_class: 15      # C-CAP class given to restored wetland pixels - CONFIRM against the paper
   rain: "paper"           # "paper" (1 h depths from the manuscript) or "pfds" (adds 24 h storms)
   draws: 1000             # Monte Carlo draws
-  cn_rel: 0.10            # +/- relative CN uncertainty (uniform, class level)
+  cn_rel: 0.10            # +/- relative CN uncertainty (uniform, class level; non-wetland classes)
+  wet_unc_max: 1.0        # wetland CN uncertainty: max fraction f of the way from the wetland CN to the anchor class CN (0 = off)
+  wet_cn_anchor: 8        # C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous) - CONFIRM with the authors
   outdir: "results"
   huc12_codes: ""          # optional CSV (columns paper_name,huc12): select subwatersheds by HUC12 code
   study: "paper15"         # "paper15" = the paper's 15 HUC12s; "hcfcd" = all HCFCD watersheds (Harris County)
@@ -107,7 +109,7 @@ count_table <- function(zones, lulc, soil, Z) {
 make_lut <- function(cn, cn_scale = NULL) {
   if (is.null(cn_scale)) cn_scale <- rep(1, N_LU)
   lut <- cn * cn_scale                       # scale recycles down columns (one factor per class)
-  lut[] <- pmin(pmax(lut, 30), 98)
+  lut[] <- pmin(pmax(lut, 1), 98)            # lower bound 1: the authors' table gives wetlands CN = 1
   lut
 }
 
@@ -143,16 +145,37 @@ zone_retention <- function(counts, cn, P, cn_scale = NULL, p_drained = NULL, lam
 # Class-level multiplicative CN shifts (shared by BAU and WRS so errors stay correlated) and a
 # random per-zone dual-soil fraction. Restored wetlands carry their own code, so they get an
 # independent draw from existing wetlands.
+#
+# Wetland CNs: a multiplicative shift is meaningless for CN = 1 (retention stays 1.000), so wetland
+# classes (13-18) and restored wetlands (100) instead get an additive draw: each class moves a
+# fraction f ~ U(0, wet_f_max) of the way from its own CN to the CN of an anchor class on the same
+# soil group (wetland_cn()). f = 0 is the table value; f = 1 means the wetland retains no more than
+# the anchor class. Each wetland class and the restored class draw f independently.
+WET_CN_CODES <- c(13:18, 100L)   # = WETLAND and RESTORED_CODE (defined in class-codes)
+
+wetland_cn <- function(cn, f, anchor, codes = WET_CN_CODES) {
+  a <- cn[anchor + 1L, ]
+  if (anyNA(a)) stop("wetland CN anchor class ", anchor, " has no row in the CN table")
+  r <- codes + 1L
+  cn[r, ] <- cn[r, , drop = FALSE] + f * (matrix(a, length(r), 4, byrow = TRUE) - cn[r, , drop = FALSE])
+  cn
+}
+
 monte_carlo <- function(cb, cw, cn, P, n_draws = 1000, cn_rel = 0.10,
-                        dual_mode = "random", seed = 0) {
+                        dual_mode = "random", seed = 0, wet_f_max = 0, wet_anchor = 8L) {
   set.seed(seed)
   Z <- dim(cb)[1]
   BR <- matrix(NA_real_, n_draws, Z); cut <- BR
   for (i in seq_len(n_draws)) {
     scale <- runif(N_LU, 1 - cn_rel, 1 + cn_rel)
     p <- if (dual_mode == "random") runif(Z) else rep(1, Z)
-    rb <- zone_retention(cb, cn, P, scale, p)
-    rw <- zone_retention(cw, cn, P, scale, p)
+    cn_i <- cn
+    if (wet_f_max > 0) {
+      cn_i <- wetland_cn(cn, runif(length(WET_CN_CODES), 0, wet_f_max), wet_anchor)
+      scale[WET_CN_CODES + 1L] <- 1          # wetlands take the additive draw only
+    }
+    rb <- zone_retention(cb, cn_i, P, scale, p)
+    rw <- zone_retention(cw, cn_i, P, scale, p)
     BR[i, ] <- (rw - rb) * 100
     cut[i, ] <- ((1 - rb) - (1 - rw)) / (1 - rb) * 100
   }
@@ -1040,9 +1063,11 @@ if (!is.null(hind)) {
 
 Curve numbers are varied by +/-5-20%, dual soils are resolved as all-drained, half, or all-undrained (D), the initial-abstraction ratio is changed, and antecedent moisture is shifted to dry (AMC I) or wet (AMC III). The question is whether the **sign** and the **ranking** of benefits survive.
 
+A second family of variants (`family = "wetland_cn"`) moves wetland curve numbers 25%, 50% or 100% of the way to the anchor class (`wet_cn_anchor`), either for all wetlands or for restored wetlands only. These were added after the robustness criteria were fixed, so they are reported separately and do not enter the pre-specified one-at-a-time criterion.
+
 ```{r oat-fn}
 # ============================================================ B. uncertainty
-a_oat <- function(cb, cw, cn, storms) {
+a_oat <- function(cb, cw, cn, storms, wet_anchor = 8L) {
   Z <- dim(cb)[1]
   V <- list(list("base", cn, list()))
   for (s in c(0.8, 0.9, 0.95, 1.05, 1.1, 1.2)) V[[length(V) + 1]] <- list(sprintf("cn_x%.2f", s), cn, list(cn_scale = rep(s, N_LU)))
@@ -1050,13 +1075,19 @@ a_oat <- function(cb, cw, cn, storms) {
                  list("dual_all_drained", cn, list(p_drained = rep(1, Z))),
                  list("lambda_0.05", cn, list(lam = 0.05)), list("lambda_0.10", cn, list(lam = 0.10)),
                  list("AMC_I_dry", amc_convert(cn, "I"), list()), list("AMC_III_wet", amc_convert(cn, "III"), list())))
+  n_orig <- length(V)
+  for (f in c(0.25, 0.5, 1)) V[[length(V) + 1]] <- list(sprintf("wetland_cn_%03d_pct_to_anchor", 100 * f), wetland_cn(cn, f, wet_anchor), list())
+  for (f in c(0.5, 1)) V[[length(V) + 1]] <- list(sprintf("restored_cn_%03d_pct_to_anchor", 100 * f),
+                                                  wetland_cn(cn, f, wet_anchor, codes = RESTORED_CODE), list())
+  fam <- rep(c("original", "wetland_cn"), c(n_orig, length(V) - n_orig))
   rows <- list()
   for (st in names(storms)) {
     P <- storms[[st]]; base <- NULL
-    for (v in V) {
+    for (j in seq_along(V)) {
+      v <- V[[j]]
       d <- do.call(metrics, c(list(cb, cw, v[[2]], P), v[[3]]))
       if (v[[1]] == "base") base <- d
-      rows[[length(rows) + 1]] <- data.frame(variant = v[[1]], storm = st,
+      rows[[length(rows) + 1]] <- data.frame(variant = v[[1]], family = fam[j], storm = st,
         rank_rho_vs_base = spearman(d$BR_pp, base$BR_pp), zones_with_runoff_cut = sum(d$runoff_cut_pct > 0),
         landscape_BR_pp = do.call(landscape, c(list(cb, cw, v[[2]], P), v[[3]]))$BR_pp,
         min_zone_BR_pp = min(d$BR_pp), max_zone_BR_pp = max(d$BR_pp))
@@ -1067,24 +1098,24 @@ a_oat <- function(cb, cw, cn, storms) {
 ```
 
 ```{r oat}
-oat <- a_oat(cb, cw, cn, storms)
+oat <- a_oat(cb, cw, cn, storms, as.integer(params$wet_cn_anchor))
 o <- oat[oat$storm == storm_focus, ]
 par(mar = c(4, 9, 2, 1))
 dotchart(setNames(o$landscape_BR_pp, o$variant), pch = 16, xlab = paste0("Landscape retention gain (pp), storm ", storm_focus))
-knitr::kable(aggregate(cbind(min_rank_rho = rank_rho_vs_base) ~ storm, oat[oat$variant != "base", ], min), digits = 3,
-             caption = "Lowest rank correlation with the baseline ranking of subwatersheds across all variants.")
+knitr::kable(aggregate(cbind(min_rank_rho = rank_rho_vs_base) ~ storm + family, oat[oat$variant != "base", ], min), digits = 3,
+             caption = "Lowest rank correlation with the baseline ranking of subwatersheds, by family of variants.")
 ```
 
 ## Monte Carlo uncertainty
 
-Curve numbers are shifted by a class-level multiplicative factor (shared between BAU and WRS so that errors stay correlated), and the share of dual-soil area behaving as drained is drawn per subwatershed. Restored wetlands have their own code, so their CN uncertainty is independent of existing wetlands.
+Curve numbers of non-wetland classes are shifted by a class-level multiplicative factor (+/- `cn_rel`, shared between BAU and WRS so that errors stay correlated), and the share of dual-soil area behaving as drained is drawn per subwatershed. Wetland classes are treated differently: the authors' table gives them CN = 1 (retention 1.000 under every storm), and a multiplicative shift of 1 changes nothing. Instead each wetland class moves a random fraction $f \sim U(0,$ `wet_unc_max`$)$ of the way from its table CN to the CN of the anchor class `wet_cn_anchor` on the same soil group. $f = 0$ is the table value; $f = 1$ means a wetland retains no more than the anchor land cover. Restored wetlands have their own code, so their draw is independent of existing wetlands (restored wetlands may function differently from natural ones).
 
 ```{r mc-fn}
-a_mc <- function(cb, cw, names, cn, storms, n_draws, cn_rel, seed = 0) {
+a_mc <- function(cb, cw, names, cn, storms, n_draws, cn_rel, seed = 0, wet_f_max = 0, wet_anchor = 8L) {
   rows <- list(); draws <- list()
   for (st in names(storms)) {
     P <- storms[[st]]
-    mc <- monte_carlo(cb, cw, cn, P, n_draws, cn_rel, "random", seed)
+    mc <- monte_carlo(cb, cw, cn, P, n_draws, cn_rel, "random", seed, wet_f_max, wet_anchor)
     base <- metrics(cb, cw, cn, P)$BR_pp
     rho <- rank_stability(mc$BR, base); ptop <- p_top_k(mc$BR, 3)
     draws[[st]] <- mc$BR
@@ -1099,7 +1130,8 @@ a_mc <- function(cb, cw, names, cn, storms, n_draws, cn_rel, seed = 0) {
 ```
 
 ```{r monte-carlo}
-mc <- a_mc(cb, cw, zone_names, cn, storms, params$draws, params$cn_rel)
+mc <- a_mc(cb, cw, zone_names, cn, storms, params$draws, params$cn_rel,
+           wet_f_max = params$wet_unc_max, wet_anchor = as.integer(params$wet_cn_anchor))
 m <- mc$df[mc$df$storm == storm_focus, ]; m <- tail(m[order(m$BR_base_pp), ], top_n); y <- seq_len(nrow(m))
 par(mar = c(4, 14, 2, 1))
 plot(m$BR_median, y, xlim = range(m$BR_p05, m$BR_p95), yaxt = "n", pch = 16, ylab = "",
@@ -1277,11 +1309,14 @@ The thresholds below were fixed before any real result existed. Failing a criter
 
 ```{r criteria}
 summ <- lapply(setNames(names(storms), names(storms)), function(st) {
-  mm <- mc$df[mc$df$storm == st, ]; oo <- oat[oat$storm == st & oat$variant != "base", ]
+  mm <- mc$df[mc$df$storm == st, ]; oo <- oat[oat$storm == st & oat$variant != "base" & oat$family == "original", ]
+  ow <- oat[oat$storm == st & oat$family == "wetland_cn", ]
   fu <- scn_df[scn_df$scenario == "WRS_full" & scn_df$storm == st, ]
   un <- scn_df[scn_df$scenario == "WRS_undeveloped" & scn_df$storm == st, ]; rr <- orbr[orbr$storm == st, ]
   list(sign_min_P_runoff_reduced = min(mm$P_runoff_reduced), median_rank_rho_mc = mm$median_rank_rho[1],
        min_rank_rho_oat = min(oo$rank_rho_vs_base, na.rm = TRUE),
+       min_rank_rho_oat_wetland_cn = suppressWarnings(min(ow$rank_rho_vs_base, na.rm = TRUE)),
+       landscape_BR_pp_wetland_cn_100pct = ow$landscape_BR_pp[ow$variant == "wetland_cn_100_pct_to_anchor"],
        landscape_cut_full_pct = fu$landscape_cut_pct[1], landscape_cut_undeveloped_pct = un$landscape_cut_pct[1],
        share_of_benefit_surviving_undeveloped = un$landscape_cut_pct[1] / fu$landscape_cut_pct[1],
        share_zones_same_class_median_vs_tercile = mean(rr$class_median == rr$class_tercile),
@@ -1300,6 +1335,8 @@ knitr::kable(crit, digits = 3, row.names = FALSE)
 
 Not a pass/fail criterion, but the key realism statistic: for `storm_focus` the share of the full-scenario benefit that survives when restoration is limited to undeveloped land is **`r round(100 * summ[[storm_focus]]$share_of_benefit_surviving_undeveloped, 1)`%**.
 
+Also not a pass/fail criterion: if wetlands (existing and restored) retained no more than the anchor class (`wet_cn_anchor` = `r params$wet_cn_anchor`), the landscape retention gain for `storm_focus` would be **`r round(summ[[storm_focus]]$landscape_BR_pp_wetland_cn_100pct, 2)` pp**, and the lowest rank correlation across the wetland-CN variants is **`r round(summ[[storm_focus]]$min_rank_rho_oat_wetland_cn, 3)`**.
+
 # 10. Write outputs
 
 ```{r write-outputs}
@@ -1308,7 +1345,9 @@ outdir <- if (real) params$outdir else paste0(params$outdir, "_SYNTHETIC_selftes
 dir.create(outdir, showWarnings = FALSE)
 w <- function(x, f) write.csv(x, file.path(outdir, f), row.names = FALSE)
 jsonlite::write_json(list(mode = params$mode, synthetic = !real, study = params$study, zone_level = params$zone_level,
-                          n_zones = Z, zone_examples = head(zone_names, 3), storms = as.list(storms), knit_time = format(Sys.time())),
+                          n_zones = Z, zone_examples = head(zone_names, 3), storms = as.list(storms),
+                          cn_table = if (real) params$cn_table else "SYNTH_CN (illustrative)", cn_rel = params$cn_rel,
+                          wet_unc_max = params$wet_unc_max, wet_cn_anchor = params$wet_cn_anchor, knit_time = format(Sys.time())),
                      file.path(outdir, "00_RUN_INFO.json"), auto_unbox = TRUE, pretty = TRUE)
 w(cov, "00_coverage.csv"); w(scn_df, "01_scenarios.csv")
 w(dec_full, "02_decomposition_full.csv"); w(dec_und, "02_decomposition_undeveloped.csv")
