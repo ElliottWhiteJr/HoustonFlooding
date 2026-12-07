@@ -79,6 +79,10 @@ Real-run progress on the author's machine, study = hcfcd:
   watersheds, 78 HUC12s in 18 groups: Armand Bayou, San Jacinto & Galveston Bay, Vince Bayou, Spring Gully &
   Goose Creek and Jackson Bayou get no HUC12 of their own (each HUC12 goes to the watershed it overlaps
   most); use zone_level = watershed for all 23. All 12 pre-specified criteria pass.
+- 2026-12-07: study = hcfcd, zone_level = watershed, rain = pfds (outdir results_hcfcd_watershed_pfds).
+  PFDS at the footprint centroid gives 1-h depths 48/120/156 mm (paper used 48.77/134.62/172.72) and 24-h
+  100/500-yr 428/635 mm. Depths vary 14-22% (of the median) across the 23 watersheds, but one depth is
+  applied everywhere. 18 of 20 criteria pass (median-vs-tercile class stability 0.696 at 1-h 100/500-yr).
 
 ## Open questions for the authors (do not decide these silently)
 - `restored_class`: which C-CAP class did the paper assign to restored pixels? (default 15)
