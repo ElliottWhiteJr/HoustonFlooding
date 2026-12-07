@@ -10,6 +10,11 @@ vs Benefit-of-Restoration (BR) prioritisation framework. This repo re-implements
 and adds scenario, uncertainty and prioritisation-robustness analyses, now also at county scale (all
 HCFCD watersheds).
 
+## Manuscript (local only)
+The submitted manuscript is kept in `manuscript/` (gitignored: `*.docx`, and the folder is listed in
+`.gitignore`). `manuscript/NOTES.md` lists the reported methods and numbers to reproduce. The GitHub repo
+is public: never commit manuscript text or files. If `manuscript/` is missing, ask the authors for the file.
+
 ## Single source of truth
 `analysis/wetland_robustness.Rmd` is the only maintained code. Edit it directly. The files in
 `legacy/` are frozen earlier versions (standalone R and Python); do not update them unless asked, and

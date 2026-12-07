@@ -21,3 +21,6 @@
 .Rproj.user/
 .DS_Store
 __pycache__/
+
+# Submitted manuscript and notes (repo is public)
+manuscript/
