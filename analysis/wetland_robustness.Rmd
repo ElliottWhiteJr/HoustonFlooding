@@ -388,7 +388,10 @@ HUC12_NAMES <- c("Headwaters Greens Bayou", "Upper Greens Bayou", "Halls Bayou",
 # Names as written in the paper -> other names accepted from the current WBD. The paper's names are
 # kept as labels everywhere (tables, figures, the Table-2 check); the WBD name is kept as `wbd_name`.
 # Add an entry here if fetch_huc12() reports a missing name and lists the WBD candidate.
-HUC12_ALIASES <- list(`Seaberg Reservoir-Cedar Bayou` = "Seaberg Reservoir Number 1-Cedar Bayou")
+HUC12_ALIASES <- list(`Seaberg Reservoir-Cedar Bayou` = "Seaberg Reservoir Number 1-Cedar Bayou",
+  # WBD 120401040706 "Goose Creek" (150.9 km2): the 14 other units sum to 1,285.8 km2 and the paper reports
+  # ~1,437 km2, so this unit closes the gap (1,436.7 km2). Confirm against the original shapefile.
+  `Goose Creek-Frontal Galveston Bay` = "Goose Creek")
 HSG_CODE <- c(A = 1L, B = 2L, C = 3L, D = 4L, `B/D` = 5L, `C/D` = 6L, `A/D` = 7L)
 
 http_get <- function(url, query = NULL, tries = 4) {

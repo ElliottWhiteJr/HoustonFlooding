@@ -70,7 +70,11 @@ Real-run progress on the author's machine, study = hcfcd:
   (largest and slowest step), PFDS if rain = pfds.
 - `analysis/cn_table.csv` filled from the table supplied by the authors (wetlands, shore, water and aquatic
   beds CN = 1).
-- The results the author shared earlier were synthetic (self-test), not real. No real results yet.
+- The results the author shared earlier were synthetic (self-test), not real.
+- 2026-12-07: first real run, study = paper15, in a cloud session (all downloads worked, ~3 min). Reproduces
+  the paper closely: equivalent 1-ft reduction 36.5/36.9/36.9% (paper 36.6/36.9/37.0); median BR
+  10.10/18.38/20.19 pp (paper 9.43/18.36/20.17); OR within ~2 pp of Table 2 except Goose Creek (21 vs 42)
+  and Highlands Reservoir (29 vs 48), the two water-dominated units; valid pixels 1,526,138 vs 1,596,314.
 
 ## Open questions for the authors (do not decide these silently)
 - `restored_class`: which C-CAP class did the paper assign to restored pixels? (default 15)
@@ -81,7 +85,8 @@ Real-run progress on the author's machine, study = hcfcd:
   (`wet_unc_max`, default 1 = up to fully anchor-like). These defaults were chosen by Claude, not the authors.
 - Which denominator did the paper use for Table 2 wetland shares? (The reproduction check in paper15
   mode compares three.)
-- paper15 mode: "Goose Creek-Frontal Galveston Bay" is not found under that name in the current WBD;
-  resolve with an alias (`HUC12_ALIASES`) or HUC12 codes from the original shapefile.
+- paper15 mode: "Goose Creek-Frontal Galveston Bay" is aliased to WBD "Goose Creek" (120401040706,
+  150.9 km2), which makes the 15 units sum to 1,436.7 km2 vs the paper's ~1,437 km2. Confirm with the
+  original shapefile.
 - County framing: HCFCD watersheds stop at the county line, so upstream areas of Spring Creek, Cypress
   Creek, Cedar Bayou and the San Jacinto River outside Harris County are excluded.
