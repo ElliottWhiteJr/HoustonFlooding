@@ -83,6 +83,13 @@ Real-run progress on the author's machine, study = hcfcd:
   PFDS at the footprint centroid gives 1-h depths 48/120/156 mm (paper used 48.77/134.62/172.72) and 24-h
   100/500-yr 428/635 mm. Depths vary 14-22% (of the median) across the 23 watersheds, but one depth is
   applied everywhere. 18 of 20 criteria pass (median-vs-tercile class stability 0.696 at 1-h 100/500-yr).
+- 2026-12-07: rain = "pfds_zonal" added: PFDS queried at a point inside every zone (`pfds_zonal()`), and
+  `zone_retention()`, `landscape()` (via `pooled_metrics()`), groups and decomposition accept one depth per
+  zone. Checked: a uniform depth vector reproduces scalar results exactly, and zonal pooling matches a
+  pixel-level brute force. Real run (hcfcd, watershed, outdir results_hcfcd_watershed_pfds_zonal): 1-h
+  100-yr depths 112-135 mm; BR changes by at most 0.9 pp vs one depth, rank rho 0.995, no class changes.
+- Land-cover change section reads all six C-CAP releases (1996-2021) and draws an alluvial diagram
+  (`draw_alluvial()`, nine groups); writes 13_landcover_transitions.csv and 13_landcover_alluvial.png/svg.
 
 ## Open questions for the authors (do not decide these silently)
 - `restored_class`: which C-CAP class did the paper assign to restored pixels? (default 15)

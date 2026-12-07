@@ -11,7 +11,8 @@ params:
   mode: "selftest"        # "selftest" = synthetic data, no downloads;  "real" = download all inputs
   cn_table: "cn_table.csv"  # curve numbers (fill from the OpenNSPECT table used in the paper)
   restored_class: 15      # C-CAP class given to restored wetland pixels - CONFIRM against the paper
-  rain: "paper"           # "paper" (1 h depths from the manuscript) or "pfds" (adds 24 h storms)
+  rain: "paper"           # "paper" (1 h depths from the manuscript), "pfds" (one NOAA Atlas 14 point, adds 24 h storms)
+                          # or "pfds_zonal" (NOAA Atlas 14 depths queried for every zone separately)
   draws: 1000             # Monte Carlo draws
   cn_rel: 0.10            # +/- relative CN uncertainty (uniform, class level; non-wetland classes)
   wet_unc_max: 1.0        # wetland CN uncertainty: max fraction f of the way from the wetland CN to the anchor class CN (0 = off)
@@ -115,9 +116,21 @@ make_lut <- function(cn, cn_scale = NULL) {
 
 # mean retention per zone. p_drained = per-zone fraction of dual-soil area behaving as the
 # drained group (default 1 -> matches the paper's B/D->B, C/D->C rule)
+# P is one depth for all zones, or a vector of length Z (one depth per zone, rain = "pfds_zonal").
+# The result carries attribute "n" = valid pixels per zone, used for pixel-weighted pooling.
 zone_retention <- function(counts, cn, P, cn_scale = NULL, p_drained = NULL, lam = LAM) {
   Z <- dim(counts)[1]
   if (is.null(p_drained)) p_drained <- rep(1, Z)
+  if (length(P) > 1) {
+    if (length(P) != Z) stop("P must have length 1 or one value per zone (", Z, "), got ", length(P))
+    out <- numeric(Z); n <- numeric(Z)
+    for (u in unique(P)) {
+      i <- which(P == u)
+      r <- zone_retention(counts[i, , , drop = FALSE], cn, u, cn_scale, p_drained[i], lam)
+      out[i] <- r; n[i] <- attr(r, "n")
+    }
+    return(structure(out, n = n))
+  }
   lut <- make_lut(cn, cn_scale)
   R <- 1 - runoff_depth(P, lut, lam) / P
   ok <- !is.na(R)
@@ -136,7 +149,7 @@ zone_retention <- function(counts, cn, P, cn_scale = NULL, p_drained = NULL, lam
       (1 - p_drained) * drop(m %*% (R0[, g[2]] * okd))
     den <- den + drop(m %*% okd)
   }
-  num / pmax(den, 1)
+  structure(num / pmax(den, 1), n = den)
 }
 ```
 
@@ -301,8 +314,11 @@ wetland_share <- function(lulc, zones, soil, Z, base = "valid") {
 ```{r metric-fns}
 # =================================================================== core metrics
 metrics <- function(cb, cw, cn, P, ...) {
-  rb <- zone_retention(cb, cn, P, ...); rw <- zone_retention(cw, cn, P, ...)
-  qb <- P * (1 - rb); qw <- P * (1 - rw)
+  rb <- as.numeric(zone_retention(cb, cn, P, ...)); rw <- as.numeric(zone_retention(cw, cn, P, ...))
+  metrics_from(rb, rw, P * (1 - rb), P * (1 - rw))
+}
+
+metrics_from <- function(rb, rw, qb, qw) {
   data.frame(R_bau = rb, R_wrs = rw, BR_pp = (rw - rb) * 100, Q_bau_mm = qb, Q_wrs_mm = qw,
              runoff_cut_pct = (qb - qw) / pmax(qb, 1e-12) * 100,
              eq1ft_bau_pct = qb / EQ_DEN * 100, eq1ft_wrs_pct = qw / EQ_DEN * 100)
@@ -311,8 +327,19 @@ metrics <- function(cb, cw, cn, P, ...) {
 pool_zones <- function(cnt) array(apply(cnt, c(2, 3), sum), dim = c(1, dim(cnt)[2], dim(cnt)[3]))
 
 landscape <- function(cb, cw, cn, P, ...) {      # whole study area, pixel-weighted
+  if (length(P) > 1) return(pooled_metrics(cb, cw, cn, P, rep(1L, dim(cb)[1]), 1L, ...)[1, ])
   kw <- list(...); kw$p_drained <- NULL
   do.call(metrics, c(list(pool_zones(cb), pool_zones(cw), cn, P), kw))[1, ]
+}
+
+# Metrics for groups of zones when each zone has its own depth: zone results pooled with pixel weights
+# (retention and runoff depth are both pixel means, so this equals pooling the pixels themselves).
+pooled_metrics <- function(cb, cw, cn, P, gid, G, ...) {
+  rb <- zone_retention(cb, cn, P, ...); rw <- zone_retention(cw, cn, P, ...)
+  wb <- attr(rb, "n"); ww <- attr(rw, "n")
+  wm <- function(x, w) as.numeric(tapply(x * w, factor(gid, levels = seq_len(G)), sum) /
+                                    pmax(tapply(w, factor(gid, levels = seq_len(G)), sum), 1))
+  metrics_from(wm(rb, wb), wm(rw, ww), wm(P * (1 - rb), wb), wm(P * (1 - rw), ww))
 }
 
 spearman <- function(a, b) if (length(a) > 2) suppressWarnings(cor(rank(a), rank(b))) else NA_real_
@@ -773,6 +800,23 @@ fetch_pfds <- function(lat, lon, units = "metric") {
   parse_pfds(content(r, "text", encoding = "UTF-8"))
 }
 
+# rain = "pfds_zonal": NOAA Atlas 14 depths at a point inside each zone. Returns a data frame with one
+# row per zone (in zone order) and one column per storm. Any failed query stops the run with the
+# server's reply: a zone silently falling back to another depth would bias it.
+pfds_zonal <- function(polys) {
+  pts <- st_transform(st_point_on_surface(st_transform(polys, 5070)), 4326); xy <- st_coordinates(pts)
+  d <- do.call(rbind, lapply(seq_len(nrow(xy)), function(i) {
+    pf <- tryCatch(fetch_pfds(xy[i, 2], xy[i, 1]), error = function(e)
+      stop("PFDS query failed for zone ", polys$name[i], ": ", conditionMessage(e), call. = FALSE))
+    data.frame(zone = polys$name[i], `1h_1yr` = pf[["1"]][["1"]], `1h_100yr` = pf[["1"]][["100"]],
+               `1h_500yr` = pf[["1"]][["500"]], `24h_100yr` = pf[["24"]][["100"]],
+               `24h_500yr` = pf[["24"]][["500"]], check.names = FALSE)
+  }))
+  cat(sprintf("PFDS depths for %d zones; 1h_100yr %.0f-%.0f mm, 24h_100yr %.0f-%.0f mm\n", nrow(d),
+              min(d$`1h_100yr`), max(d$`1h_100yr`), min(d$`24h_100yr`), max(d$`24h_100yr`)))
+  d
+}
+
 # Design depths vary in space; at county scale a single depth is an assumption worth checking.
 pfds_spatial_check <- function(polys, durations = c("1", "24"), aris = c("100", "500")) {
   pts <- st_transform(st_point_on_surface(st_transform(polys, 5070)), 4326); xy <- st_coordinates(pts)
@@ -878,6 +922,11 @@ if (real) {
                 `24h_100yr` = pf[["24"]][["100"]], `24h_500yr` = pf[["24"]][["500"]])
     if (!is.null(ws)) pfds_sp <- pfds_spatial_check(ws)   # how much design depth varies across the county
   }
+  if (params$rain == "pfds_zonal") {
+    zone_depths <- pfds_zonal(gdf)
+    storms <- lapply(setNames(names(zone_depths)[-1], names(zone_depths)[-1]), function(k) zone_depths[[k]])
+    if (!is.null(ws)) pfds_sp <- pfds_spatial_check(ws)
+  }
   cn <- load_cn_table(params$cn_table, as.integer(params$restored_class))
 } else {
   inp <- synthetic_inputs(); storms <- PAPER_STORMS; cn <- SYNTH_CN
@@ -885,7 +934,10 @@ if (real) {
 zones <- inp$zones; zone_names <- inp$names; soil <- inp$soil; Z <- length(zone_names)
 lulc <- clean_lulc(inp$lulc21); check_cn_coverage(lulc, cn)
 storm_focus <- if ("1h_100yr" %in% names(storms)) "1h_100yr" else names(storms)[1]
-knitr::kable(data.frame(storm = names(storms), depth_mm = round(unlist(storms), 2)), row.names = FALSE)
+storm_mid <- sapply(storms, median)      # one representative depth per storm (labels, response-curve marks)
+knitr::kable(data.frame(storm = names(storms), depth_mm = round(storm_mid, 2),
+                        min_mm = round(sapply(storms, min), 2), max_mm = round(sapply(storms, max), 2)),
+             row.names = FALSE, caption = if (any(lengths(storms) > 1)) "Depths differ by zone (rain = pfds_zonal): median, min and max across zones." else NULL)
 ```
 
 ## Domain coverage
@@ -1007,6 +1059,7 @@ Avoided runoff is split by what each restored pixel was before. If most of the b
 ```{r decomposition-fn}
 a_decomposition <- function(lulc_bau, lulc_wrs, soil, zones, cn, P, pixel_area) {
   ch <- lulc_bau != lulc_wrs & lulc_bau >= 0 & soil >= 1 & soil <= 7 & zones >= 1
+  if (length(P) > 1) P <- P[zones[ch]]           # per-zone depths -> per-pixel depths
   av <- runoff_depth(P, cn_pixel(lulc_bau[ch], soil[ch], cn)) - runoff_depth(P, cn_pixel(lulc_wrs[ch], soil[ch], cn))
   src <- lulc_bau[ch]; m3 <- av / 1000 * pixel_area
   g <- data.frame(source_code = sort(unique(src)))
@@ -1058,6 +1111,95 @@ if (!is.null(hind)) {
           xlab = paste0("Retention lost since 1996 (percentage points), storm ", storm_focus),
           main = if (Z > top_n) sprintf("%d largest losses of %d zones", top_n, Z) else "")
 }
+```
+
+## Land-cover change across C-CAP releases
+
+Every C-CAP regional release in the record (1996, 2001, 2006, 2010, 2016, 2021) is read on the same 30 m grid and grouped into nine classes; forests (9-11), wetlands (13-18), barren land (19-20) and water with aquatic beds (21-23) are merged so that the diagram stays legible. Panel A follows all pixels in the study area, so unchanged land dominates; panel B follows only pixels whose group changed at least once, which shows where change went. The 2021 file is NOAA's December 2024 re-issue while the earlier years come from the 2020 release, so part of the 2016-2021 change may come from reclassification rather than land-use change.
+
+```{r lc-fns}
+# =========================================================== land-cover change across releases
+LC_GROUP_CODES <- list(Developed = 2:5, Cultivated = 6L, `Pasture/hay` = 7L, Grassland = 8L, Forest = 9:11,
+                       `Scrub/shrub` = 12L, Wetland = 13:18, Barren = 19:20, Water = 21:23)
+LC_GROUP_COLS <- c(Developed = "#c0392b", Cultivated = "#d4a23a", `Pasture/hay` = "#e3cf5a", Grassland = "#b8cf7a",
+                   Forest = "#2e7d32", `Scrub/shrub` = "#8d7b45", Wetland = "#3fa7a3", Barren = "#b7a596", Water = "#2b6cb0")
+lc_group <- function(x) {
+  g <- rep(NA_integer_, length(x))
+  for (k in seq_along(LC_GROUP_CODES)) g[x %in% LC_GROUP_CODES[[k]]] <- k
+  g
+}
+
+# series: named list (year -> raw C-CAP codes per pixel). Returns transitions between consecutive
+# releases in km2, for all pixels and for pixels whose group changed at least once.
+a_lc_transitions <- function(series, zones, pixel_area) {
+  inz <- zones >= 1
+  g <- lapply(series, function(x) lc_group(x[inz]))
+  ok <- Reduce(`&`, lapply(g, function(v) !is.na(v)))
+  g <- lapply(g, function(v) v[ok])
+  changed <- Reduce(`|`, lapply(g[-1], function(v) v != g[[1]]))
+  K <- length(LC_GROUP_CODES); yrs <- names(series)
+  one <- function(sel, set) do.call(rbind, lapply(seq_len(length(yrs) - 1), function(t) {
+    tab <- tabulate((g[[t]][sel] - 1L) * K + g[[t + 1]][sel], K * K)
+    d <- data.frame(set = set, from_year = yrs[t], to_year = yrs[t + 1],
+                    from = rep(names(LC_GROUP_CODES), each = K), to = rep(names(LC_GROUP_CODES), K),
+                    km2 = tab * pixel_area / 1e6)
+    d[d$km2 > 0, ]
+  }))
+  rbind(one(rep(TRUE, length(changed)), "all"), one(changed, "changed"))
+}
+
+draw_alluvial <- function(tr, main = "", gap_frac = 0.12, w = 0.06) {
+  yrs <- unique(c(tr$from_year, tr$to_year)); Tn <- length(yrs); cls <- names(LC_GROUP_CODES); K <- length(cls)
+  tot <- sapply(seq_len(Tn), function(t) {
+    v <- if (t < Tn) tapply(tr$km2[tr$from_year == yrs[t]], factor(tr$from[tr$from_year == yrs[t]], cls), sum)
+         else tapply(tr$km2[tr$to_year == yrs[t]], factor(tr$to[tr$to_year == yrs[t]], cls), sum)
+    v[is.na(v)] <- 0; v })                                   # K x Tn
+  H <- max(colSums(tot)); gap <- gap_frac * H / (K - 1)
+  top <- apply(tot, 2, function(v) H + gap * (K - 1) - c(0, cumsum(v + gap)[-K]))   # top edge of each node
+  op <- par(mar = c(1, 7.5, 4.2, 7.5)); on.exit(par(op))
+  plot(NA, xlim = c(1, Tn + w), ylim = c(0, H + gap * (K - 1)), axes = FALSE, xlab = "", ylab = "")
+  title(main, line = 2.6)
+  curve_y <- function(y0, y1, n = 30) { s <- (1 - cos(seq(0, pi, length.out = n))) / 2; y0 + (y1 - y0) * s }
+  for (t in seq_len(Tn - 1)) {
+    f <- tr[tr$from_year == yrs[t], ]; f$fi <- match(f$from, cls); f$ti <- match(f$to, cls)
+    out_off <- rep(0, K); in_off <- rep(0, K)
+    f <- f[order(f$fi, f$ti), ]
+    f$ys <- NA; for (i in seq_len(nrow(f))) { f$ys[i] <- top[f$fi[i], t] - out_off[f$fi[i]]; out_off[f$fi[i]] <- out_off[f$fi[i]] + f$km2[i] }
+    f <- f[order(f$ti, f$fi), ]
+    f$yt <- NA; for (i in seq_len(nrow(f))) { f$yt[i] <- top[f$ti[i], t + 1] - in_off[f$ti[i]]; in_off[f$ti[i]] <- in_off[f$ti[i]] + f$km2[i] }
+    xs <- seq(t + w, t + 1, length.out = 30)
+    for (i in seq_len(nrow(f))) {
+      up <- curve_y(f$ys[i], f$yt[i]); lo <- curve_y(f$ys[i] - f$km2[i], f$yt[i] - f$km2[i])
+      polygon(c(xs, rev(xs)), c(up, rev(lo)), border = NA, col = adjustcolor(LC_GROUP_COLS[f$from[i]], alpha.f = .55))
+    }
+  }
+  for (t in seq_len(Tn)) for (k in seq_len(K)) if (tot[k, t] > 0)
+    rect(t, top[k, t] - tot[k, t], t + w, top[k, t], col = LC_GROUP_COLS[k], border = "white", lwd = .5)
+  mtext(yrs, side = 3, at = seq_len(Tn) + w / 2, line = 0.2, cex = .85)
+  lab <- function(t, side) { v <- tot[, t]; y <- top[, t] - v / 2; keep <- v > 0.012 * H
+    text(if (side == 2) t - .03 else t + w + .03, y[keep], sprintf("%s %s", cls[keep], format(round(v[keep]), big.mark = ",")),
+         adj = if (side == 2) 1 else 0, cex = .7, xpd = NA) }
+  mtext("Band heights are areas; labels give km2 in the first and last release", side = 3, line = 1.3, cex = .7, col = "grey35")
+  lab(1, 2); lab(Tn, 4)                          # labels: group and area (km2) in the first and last release
+}
+```
+
+```{r lc-change, fig.height = 6.2}
+lc_series <- if (real) {
+  ys <- names(CCAP_FILES)
+  setNames(lapply(ys, function(y) if (y == "2021") inp$lulc21 else if (y == "1996") inp$lulc96
+                                  else { x <- as.integer(values(landcover(as.integer(y), grid), mat = FALSE)); x[is.na(x)] <- -1L; x }), ys)
+} else list(`1996` = inp$lulc96, `2021` = inp$lulc21)
+lc_tr <- a_lc_transitions(lc_series, zones, inp$pixel_area)
+draw_alluvial(lc_tr[lc_tr$set == "all", ], "A. All pixels in the study area")
+draw_alluvial(lc_tr[lc_tr$set == "changed", ], "B. Pixels whose land-cover group changed at least once")
+net <- with(lc_tr[lc_tr$set == "all", ], {
+  first <- tapply(km2[from_year == min(from_year)], factor(from[from_year == min(from_year)], names(LC_GROUP_CODES)), sum)
+  last <- tapply(km2[to_year == max(to_year)], factor(to[to_year == max(to_year)], names(LC_GROUP_CODES)), sum)
+  data.frame(group = names(LC_GROUP_CODES), first_km2 = as.numeric(first), last_km2 = as.numeric(last)) })
+net[is.na(net)] <- 0; net$change_km2 <- net$last_km2 - net$first_km2
+names(net)[2:3] <- paste0(c(names(lc_series)[1], tail(names(lc_series), 1)), "_km2")
+knitr::kable(net, digits = 1, row.names = FALSE, caption = "Area by land-cover group in the first and last release.")
 ```
 
 # 6. Uncertainty
@@ -1241,7 +1383,8 @@ a_groups <- function(cb, counts, group, cn, storms) {
   do.call(rbind, lapply(names(counts), function(sn) {
     gw <- group_counts(counts[[sn]], gid, G)
     do.call(rbind, lapply(names(storms), function(st) {
-      d <- metrics(gb, gw, cn, storms[[st]])
+      d <- if (length(storms[[st]]) > 1) pooled_metrics(cb, counts[[sn]], cn, storms[[st]], gid, G)
+           else metrics(gb, gw, cn, storms[[st]])
       d$OR_pp <- share_from_counts(gw) - share_from_counts(gb)
       d$n_zones <- as.integer(table(factor(gid, levels = seq_len(G))))
       d$valid_km2 <- apply(gb, 1, sum) * PIXEL_AREA / 1e6
@@ -1300,7 +1443,7 @@ plot(NA, xlim = range(resp$P_mm), ylim = c(0, max(resp$landscape_cut_pct)), log 
      xlab = "Storm depth (mm, log scale)", ylab = "Landscape runoff reduction (%)")
 for (s in unique(resp$scenario)) lines(resp$P_mm[resp$scenario == s], resp$landscape_cut_pct[resp$scenario == s],
                                        lty = if (s == "WRS_full") 1 else 2, lwd = 2)
-abline(v = unlist(storms), col = "grey70", lty = 3); text(unlist(storms), par("usr")[4], names(storms), srt = 90, adj = c(1.1, -.3), cex = .6, col = "grey40")
+abline(v = storm_mid, col = "grey70", lty = 3); text(storm_mid, par("usr")[4], names(storms), srt = 90, adj = c(1.1, -.3), cex = .6, col = "grey40")
 legend("topright", c("all potential area", "undeveloped only"), lty = c(1, 2), lwd = 2, bty = "n")
 ```
 
@@ -1348,13 +1491,23 @@ outdir <- if (real) params$outdir else paste0(params$outdir, "_SYNTHETIC_selftes
 dir.create(outdir, showWarnings = FALSE)
 w <- function(x, f) write.csv(x, file.path(outdir, f), row.names = FALSE)
 jsonlite::write_json(list(mode = params$mode, synthetic = !real, study = params$study, zone_level = params$zone_level,
-                          n_zones = Z, zone_examples = head(zone_names, 3), storms = as.list(storms),
+                          n_zones = Z, zone_examples = head(zone_names, 3), storms = as.list(storm_mid), rain = params$rain,
                           cn_table = if (real) params$cn_table else "SYNTH_CN (illustrative)", cn_rel = params$cn_rel,
                           wet_unc_max = params$wet_unc_max, wet_cn_anchor = params$wet_cn_anchor, knit_time = format(Sys.time())),
                      file.path(outdir, "00_RUN_INFO.json"), auto_unbox = TRUE, pretty = TRUE)
 w(cov, "00_coverage.csv"); w(scn_df, "01_scenarios.csv")
 w(dec_full, "02_decomposition_full.csv"); w(dec_und, "02_decomposition_undeveloped.csv")
 if (!is.null(hind)) w(hind, "03_hindcast_1996_2021.csv")
+if (exists("zone_depths")) w(zone_depths, "12_zone_depths_pfds.csv")
+if (exists("lc_tr")) {
+  w(lc_tr, "13_landcover_transitions.csv")
+  for (dev in c("png", "svg")) {
+    f <- file.path(outdir, paste0("13_landcover_alluvial.", dev))
+    if (dev == "png") png(f, width = 2400, height = 2600, res = 220) else svg(f, width = 11, height = 12)
+    par(mfrow = c(2, 1)); draw_alluvial(lc_tr[lc_tr$set == "all", ], "A. All pixels in the study area")
+    draw_alluvial(lc_tr[lc_tr$set == "changed", ], "B. Pixels whose land-cover group changed at least once"); dev.off()
+  }
+}
 w(oat, "04_sensitivity_oat.csv"); w(mc$df, "05_monte_carlo.csv"); saveRDS(mc$draws, file.path(outdir, "05_monte_carlo_draws.rds"))
 if (exists("grp")) w(grp, "10_groups.csv"); if (exists("pfds_sp") && !is.null(pfds_sp)) w(pfds_sp, "11_pfds_spatial.csv")
 w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")

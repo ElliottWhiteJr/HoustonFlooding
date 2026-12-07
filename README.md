@@ -44,7 +44,7 @@ The model and analyses use base R only. Peak memory at county scale is about 1.5
 | `min_overlap_km2` | `2` | drop HUC12 boundary slivers smaller than this |
 | `cn_table` | `cn_table.csv` | curve-number table |
 | `restored_class` | `15` | C-CAP class for restored wetlands |
-| `rain` | `paper` | `paper` (1-h design depths) or `pfds` (NOAA Atlas 14, adds 24-h storms) |
+| `rain` | `paper` | `paper` (1-h design depths), `pfds` (NOAA Atlas 14 at one point, adds 24-h storms) or `pfds_zonal` (NOAA Atlas 14 depths for every zone) |
 | `draws`, `cn_rel` | `1000`, `0.10` | Monte Carlo draws and ± relative curve-number uncertainty (non-wetland classes) |
 | `wet_unc_max` | `1.0` | wetland CN uncertainty: each wetland class moves a fraction f ~ U(0, `wet_unc_max`) of the way to the anchor class CN (0 = off) |
 | `wet_cn_anchor` | `8` | C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous; to be confirmed) |
@@ -63,7 +63,7 @@ runs use the cache. The exact file versions used are recorded in each report's p
 
 `analysis/results/` (real runs) or `analysis/results_SYNTHETIC_selftest/` (self-test): CSV tables for
 scenarios, transition decomposition, 1996–2021 hindcast, sensitivity, Monte Carlo, OR–BR robustness,
-response curve, watershed-level results and criteria, plus `08_summary.json` and `00_RUN_INFO.json`
+response curve, watershed-level results and criteria, per-zone PFDS depths (`pfds_zonal`), land-cover transitions across all C-CAP releases with an alluvial diagram (PNG and SVG), plus `08_summary.json` and `00_RUN_INFO.json`
 (records mode, study and zone names, so synthetic output cannot be mistaken for real results).
 
 ## Testing
