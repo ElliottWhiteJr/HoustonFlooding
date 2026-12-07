@@ -90,6 +90,10 @@ Real-run progress on the author's machine, study = hcfcd:
   100-yr depths 112-135 mm; BR changes by at most 0.9 pp vs one depth, rank rho 0.995, no class changes.
 - Land-cover change section reads all six C-CAP releases (1996-2021) and draws an alluvial diagram
   (`draw_alluvial()`, nine groups); writes 13_landcover_transitions.csv and 13_landcover_alluvial.png/svg.
+- 2026-12-07: classes 19, 22, 23 excluded from conversion; all four real runs re-run. BR unchanged (those
+  classes already had CN = 1); OR falls by up to 0.8 pp (paper15), 1.5 pp (HUC12 county), 0.5 pp
+  (watersheds). paper15 median OR 29.18 -> 29.01. In the HUC12 county run Jackson Bayou-San Jacinto River
+  and Panther Branch-Spring Creek change median class (both sit at the median OR); no other class changes.
 
 ## Open questions for the authors (do not decide these silently)
 - `restored_class`: which C-CAP class did the paper assign to restored pixels? (default 15)
