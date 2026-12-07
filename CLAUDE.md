@@ -104,7 +104,10 @@ Real-run progress on the author's machine, study = hcfcd:
 - Region of interest: the manuscript will use the HCFCD watershed layer (about 7,354 km2) as the ROI, so
   describe the county-scale domain as "the HCFCD watersheds", not "Harris County".
 - Figure 4 maximum retention 1.000: explained by wetland CN = 1 in the authors' table.
+- Wetland share / OR denominator: land pixels with soil data (open water excluded; `wetland_share()`
+  base "valid"), matching the modelled domain. The original Table 2 likely included open water (best
+  match, mean error 0.23 pp vs 0.59), which explains the Goose Creek and Highlands Reservoir OR gaps
+  (~22% open water). State the basis in the revised methods.
 
 ## Open questions for the authors (do not decide these silently)
-- Which denominator did the paper use for Table 2 wetland shares? (The reproduction check in paper15
-  mode compares three; open water in the denominator matches best, mean error 0.23 pp.)
+- None at present.
