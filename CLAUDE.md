@@ -95,19 +95,16 @@ Real-run progress on the author's machine, study = hcfcd:
   (watersheds). paper15 median OR 29.18 -> 29.01. In the HUC12 county run Jackson Bayou-San Jacinto River
   and Panther Branch-Spring Creek change median class (both sit at the median OR); no other class changes.
 
+## Decisions by the authors (2026-12-07)
+- `restored_class`: any wetland class 13-18 is acceptable; all have CN = 1 in the table, so 15 is kept.
+- Only classes 13-18 are wetland; 19, 22, 23 are excluded from conversion in the WRS (`NONCONVERTIBLE`).
+- Wetland CN uncertainty: anchor class 8 (grassland) with `wet_unc_max` = 1 is accepted, because flood
+  mitigation buyouts often leave behind only grass.
+- Goose Creek-Frontal Galveston Bay = WBD "Goose Creek" (120401040706) is confirmed.
+- Region of interest: the manuscript will use the HCFCD watershed layer (about 7,354 km2) as the ROI, so
+  describe the county-scale domain as "the HCFCD watersheds", not "Harris County".
+- Figure 4 maximum retention 1.000: explained by wetland CN = 1 in the authors' table.
+
 ## Open questions for the authors (do not decide these silently)
-- `restored_class`: which C-CAP class did the paper assign to restored pixels? (default 15)
-- Aquatic beds (22, 23) and unconsolidated shore (19): the authors' table gives them CN = 1, so they are
-  modelled but not counted as wetland. Per the authors (2026-12-07) only classes 13-18 are wetland, and 19,
-  22, 23 are excluded from conversion in the WRS (`NONCONVERTIBLE`).
-- Figure 4 maximum retention 1.000: explained by wetland CN = 1 in the authors' table (resolved).
-- Wetland CN uncertainty: confirm the anchor class (`wet_cn_anchor`, default 8 grassland) and range
-  (`wet_unc_max`, default 1 = up to fully anchor-like). These defaults were chosen by Claude, not the authors.
 - Which denominator did the paper use for Table 2 wetland shares? (The reproduction check in paper15
-  mode compares three.)
-- paper15 mode: "Goose Creek-Frontal Galveston Bay" is aliased to WBD "Goose Creek" (120401040706,
-  150.9 km2), which makes the 15 units sum to 1,436.7 km2 vs the paper's ~1,437 km2. Confirm with the
-  original shapefile.
-- County framing: the downloaded HCFCD watershed layer covers 7,354 km2 (bbox to 30.36 N), larger than
-  Harris County, so it seems to extend beyond the county line. Check what the layer's boundaries
-  represent before describing the domain as "Harris County".
+  mode compares three; open water in the denominator matches best, mean error 0.23 pp.)

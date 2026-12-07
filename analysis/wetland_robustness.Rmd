@@ -10,16 +10,16 @@ output:
 params:
   mode: "selftest"        # "selftest" = synthetic data, no downloads;  "real" = download all inputs
   cn_table: "cn_table.csv"  # curve numbers (fill from the OpenNSPECT table used in the paper)
-  restored_class: 15      # C-CAP class given to restored wetland pixels - CONFIRM against the paper
+  restored_class: 15      # C-CAP class given to restored wetland pixels (any of 13-18: all wetland classes share CN = 1)
   rain: "paper"           # "paper" (1 h depths from the manuscript), "pfds" (one NOAA Atlas 14 point, adds 24 h storms)
                           # or "pfds_zonal" (NOAA Atlas 14 depths queried for every zone separately)
   draws: 1000             # Monte Carlo draws
   cn_rel: 0.10            # +/- relative CN uncertainty (uniform, class level; non-wetland classes)
   wet_unc_max: 1.0        # wetland CN uncertainty: max fraction f of the way from the wetland CN to the anchor class CN (0 = off)
-  wet_cn_anchor: 8        # C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous) - CONFIRM with the authors
+  wet_cn_anchor: 8        # C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous; buyouts often leave grass)
   outdir: "results"
   huc12_codes: ""          # optional CSV (columns paper_name,huc12): select subwatersheds by HUC12 code
-  study: "paper15"         # "paper15" = the paper's 15 HUC12s; "hcfcd" = all HCFCD watersheds (Harris County)
+  study: "paper15"         # "paper15" = the paper's 15 HUC12s; "hcfcd" = all HCFCD watersheds (the study region)
   zone_level: "huc12"      # hcfcd only: "huc12" (HUC12s grouped by HCFCD watershed) or "watershed" (23 units)
   huc12_clip: true         # hcfcd + huc12: clip HUC12s to the HCFCD footprint
   min_overlap_km2: 2       # hcfcd + huc12: drop HUC12 boundary slivers smaller than this
@@ -49,7 +49,7 @@ rmarkdown::render("wetland_robustness.Rmd",
 
 For the county-scale analysis of all Harris County Flood Control District watersheds, add `study = "hcfcd"` (and optionally `zone_level = "watershed"` for the 23 watersheds as units instead of the HUC12s inside them).
 
-Before a real run: (1) in an interactive session set `real <- TRUE`, run the setup and data chunks, then call `check_endpoints()` to see which services respond; (2) fill `cn_table.csv` (columns `lucode,name,cn_a,cn_b,cn_c,cn_d`) from the OpenNSPECT Technical Guide v1.2 table used in the paper; (3) confirm `restored_class`. Required packages for real mode: `terra`, `sf`, `httr`, `jsonlite`. The model and analyses themselves use base R only.
+Before a real run: (1) in an interactive session set `real <- TRUE`, run the setup and data chunks, then call `check_endpoints()` to see which services respond; (2) fill `cn_table.csv` (columns `lucode,name,cn_a,cn_b,cn_c,cn_d`) from the OpenNSPECT Technical Guide v1.2 table used in the paper; (3) set `restored_class` (any wetland class 13-18; they share CN = 1 in the table). Required packages for real mode: `terra`, `sf`, `httr`, `jsonlite`. The model and analyses themselves use base R only.
 
 | Analysis | Section |
 |---|---|
@@ -418,7 +418,7 @@ HUC12_NAMES <- c("Headwaters Greens Bayou", "Upper Greens Bayou", "Halls Bayou",
 # Add an entry here if fetch_huc12() reports a missing name and lists the WBD candidate.
 HUC12_ALIASES <- list(`Seaberg Reservoir-Cedar Bayou` = "Seaberg Reservoir Number 1-Cedar Bayou",
   # WBD 120401040706 "Goose Creek" (150.9 km2): the 14 other units sum to 1,285.8 km2 and the paper reports
-  # ~1,437 km2, so this unit closes the gap (1,436.7 km2). Confirm against the original shapefile.
+  # ~1,437 km2, so this unit closes the gap (1,436.7 km2). Confirmed by the authors (2026-12-07).
   `Goose Creek-Frontal Galveston Bay` = "Goose Creek")
 HSG_CODE <- c(A = 1L, B = 2L, C = 3L, D = 4L, `B/D` = 5L, `C/D` = 6L, `A/D` = 7L)
 

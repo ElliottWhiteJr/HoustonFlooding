@@ -31,7 +31,7 @@ The model and analyses use base R only. Peak memory at county scale is about 1.5
    by the authors. Every land-cover class present in the study area needs a row; open water (21) does not.
    Wetlands have CN = 1, so curve numbers are clamped to [1, 98], not [30, 98]. `analysis/ccap_classes.csv` lists all C-CAP
    codes and how the pipeline treats each.
-2. Confirm `restored_class` (default 15, palustrine emergent wetland): the class given to restored pixels.
+2. `restored_class` (default 15, palustrine emergent wetland) is the class given to restored pixels; any of 13-18 gives the same result because all wetland classes have CN = 1.
 
 ## Parameters
 
@@ -47,7 +47,7 @@ The model and analyses use base R only. Peak memory at county scale is about 1.5
 | `rain` | `paper` | `paper` (1-h design depths), `pfds` (NOAA Atlas 14 at one point, adds 24-h storms) or `pfds_zonal` (NOAA Atlas 14 depths for every zone) |
 | `draws`, `cn_rel` | `1000`, `0.10` | Monte Carlo draws and ± relative curve-number uncertainty (non-wetland classes) |
 | `wet_unc_max` | `1.0` | wetland CN uncertainty: each wetland class moves a fraction f ~ U(0, `wet_unc_max`) of the way to the anchor class CN (0 = off) |
-| `wet_cn_anchor` | `8` | C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous; to be confirmed) |
+| `wet_cn_anchor` | `8` | C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous, as left behind by many flood buyouts) |
 | `huc12_codes` | `""` | `paper15`: CSV `paper_name,huc12` to select subwatersheds by code |
 | `hcfcd_file`, `wetpot_file` | `""` | local files if the county GIS or NOAA downloads fail |
 
