@@ -106,6 +106,8 @@ Real-run progress on the author's machine, study = hcfcd:
   above-median SVI; top-quartile-gain block groups hold 28% of households but 18% of NFIP claims; buyout
   lots 14x more frequent per household in the most vs least vulnerable fifth, and C-CAP 2021 maps 71% of
   them as developed (30 m pixels), so the buyout-to-grass bound cannot be checked from land cover.
+- Summary pages for co-authors are built by `tools/summary_pages/` (see its README); output in
+  `analysis/summary_pages/` (gitignored). Their narrative text reflects results as of 2026-12-08.
 
 ## Decisions by the authors (2026-12-07)
 - `restored_class`: any wetland class 13-18 is acceptable; all have CN = 1 in the table, so 15 is kept.
