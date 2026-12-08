@@ -14,6 +14,9 @@ OUT <- "analysis/manuscript_figures"; dir.create(OUT, showWarnings = FALSE, recu
 rd <- function(f) read.csv(file.path(RES, f), check.names = FALSE, stringsAsFactors = FALSE)
 info <- jsonlite::read_json(file.path(RES, "00_RUN_INFO.json"))
 if (isTRUE(info$synthetic)) stop("results folder holds synthetic (self-test) output: ", RES)
+MAIN <- if (is.null(info$main_scenario)) "WRS_full" else info$main_scenario   # older runs: full WRS
+UNDEV <- MAIN == "WRS_undeveloped"
+WRS_DEF <- if (UNDEV) "wetland potential classes 5-9 on undeveloped land only, keeping developed C-CAP classes 2-5" else "wetland potential classes 5-9, including developed land (upper bound)"
 ST <- c("1h_1yr", "1h_100yr", "1h_500yr"); SL <- setNames(c("1-year", "100-year", "500-year"), ST)
 SCOL <- setNames(c("#e69500", "#d6185e", "#6a3d9a"), ST)
 short <- function(z) sub(" \\([^)]*\\)$", "", z)
@@ -73,7 +76,7 @@ tabs$t1 <- list(title = "Table 1. Data sources used for the HCFCD study region B
                "NOAA Coastal Change Analysis Program (C-CAP) Regional Land Cover (1996-2021 releases)", "USDA Soil Survey Geographic Database (SSURGO), Soil Data Access",
                "NOAA Technical Guide for OpenNSPECT, Version 1.2 (authors' curve-number table)", "NOAA Atlas 14, Precipitation Frequency Data Server (PFDS)"),
     `Role in analysis` = c(sprintf("Defines the region of interest (%s km²) and its %d watersheds, the units of analysis", fmt(area_km2, 0), nZ),
-               "Defines candidate restoration areas for the WRS; potential classes 5-9 selected; existing wetland, unconsolidated shore and aquatic beds not converted",
+               paste0("Defines candidate restoration areas for the WRS: ", WRS_DEF, "; existing wetland, unconsolidated shore and aquatic beds not converted"),
                "2021 represents present-day land cover (BAU); earlier releases describe 1996-2021 change", "Hydrologic soil groups; dual groups B/D and C/D assigned to B and C",
                "Land-cover and soil-specific curve numbers (wetlands CN = 1)", "1-h depths queried inside each watershed for the 1-, 100- and 500-year storms"),
     check.names = FALSE),
@@ -88,9 +91,9 @@ figs$f2 <- list(file = PNG("fig02_wetlands", 7, 6.2, {
   plot(wmap, col = c("#3a78c2", "#7fc97f"), breaks = c(0.5, 1.5, 2.5), legend = FALSE, axes = FALSE, add = TRUE, maxcell = 2e6)
   borders(); scalebar()
   par(mar = c(0, 0, 0, 0)); plot.new()
-  legend("center", c("Existing wetland (C-CAP 13-18)", "Wetland potential converted in the WRS (classes 5-9)"), fill = c("#3a78c2", "#7fc97f"),
+  legend("center", c("Existing wetland (C-CAP 13-18)", if (UNDEV) "Converted in the WRS (classes 5-9, undeveloped land)" else "Wetland potential converted in the WRS (classes 5-9)"), fill = c("#3a78c2", "#7fc97f"),
          border = NA, bty = "n", horiz = TRUE, cex = 0.8)
-}), caption = sprintf("Figure 2. Existing wetland areas and the wetland-potential areas converted in the WRS (NOAA C-CAP wetland potential classes 5-9) across the %d HCFCD watersheds.", nZ))
+}), caption = sprintf("Figure 2. Existing wetland areas and the areas converted in the WRS (%s) across the %d HCFCD watersheds.", WRS_DEF, nZ))
 
 # ------------------------------------------------------------------ Figure 3. 1996-2021 transitions (two-column Sankey)
 CN <- c(`6` = "Cultivated Land", `7` = "Pasture/Hay", `8` = "Grassland", `9` = "Deciduous Forest", `10` = "Evergreen Forest",
@@ -144,7 +147,7 @@ figs$f4 <- list(file = PNG("fig04_retention_maps", 7.5, 5.6, {
     if (sn == "WRS" && st == ST[1]) scalebar()
   }
   colorbar(YLGN, "Low (0)", "High (1)", "Water retention")
-}), caption = "Figure 4. Spatial distribution of modeled runoff retention under Business as Usual (BAU) and Wetland Restoration Scenario (WRS) land cover for the 1-, 100- and 500-year 1-h design storms. Pixel values are the runoff-retention index (0-1). Red lines are HCFCD watershed boundaries.")
+}), caption = paste0("Figure 4. Spatial distribution of modeled runoff retention under Business as Usual (BAU) and Wetland Restoration Scenario (WRS: ", WRS_DEF, ") land cover for the 1-, 100- and 500-year 1-h design storms. Pixel values are the runoff-retention index (0-1). Red lines are HCFCD watershed boundaries."))
 
 # ------------------------------------------------------------------ Figure 5. KDE and ECDF
 wmed <- function(x, w) x[which(cumsum(w) / sum(w) >= 0.5)[1]]
@@ -180,11 +183,18 @@ t2d <- data.frame(Name = short(t2$zone), `Existing Wetlands (%)` = fmt(t2$existi
 msd <- function(x, u = "%") sprintf("%s ± %s%s", fmt(mean(x)), fmt(sd(x)), u)
 t2d <- rbind(t2d, data.frame(Name = "Average (± Standard Deviation)", `Existing Wetlands (%)` = msd(t2$existing_pct), `Potential Wetlands (%)` = msd(t2$potential_pct),
                              `Difference (percentage points)` = msd(t2$OR_pp, " percentage points"), check.names = FALSE))
+t2note <- "Shares are percentages of land with soil data (open water excluded)."
+if (UNDEV) {   # upper-bound comparison: the paper's original scenario, which also converts developed land
+  sc_all <- rd("01_scenarios.csv"); full <- sc_all[sc_all$scenario == "WRS_full" & sc_all$storm == ST[1], ]
+  orf <- full$OR_pp[match(t2$zone, full$zone)]
+  t2d$`Difference if developed land is also converted (pp)` <- c(fmt(orf, 0), msd(orf, " percentage points"))
+  t2note <- paste(t2note, "Potential wetlands and Difference use undeveloped land only (the main scenario); the last column is the original, upper-bound scenario that also converts developed land.")
+}
 tabs$t2 <- list(title = sprintf("Table 2. Existing and potential wetland cover and Opportunity for Restoration across the %d HCFCD watersheds.", nZ), df = t2d,
-  note = "Shares are percentages of land with soil data (open water excluded).")
+  note = t2note)
 
 # ------------------------------------------------------------------ Figure 6. equivalent 1-ft area maps
-e <- scn[scn$scenario == "WRS_full" & scn$storm %in% ST, ]
+e <- scn[scn$scenario == MAIN & scn$storm %in% ST, ]
 emax <- ceiling(max(c(e$eq1ft_bau_pct, e$eq1ft_wrs_pct)) / 5) * 5
 cut_pct <- sapply(ST, function(st) { x <- e[e$storm == st, ]; x$landscape_cut_pct[1] })
 figs$f6 <- list(file = PNG("fig06_equivalent_1ft_maps", 7.5, 5.6, {
@@ -207,11 +217,12 @@ place_labels <- function(x, y, lab, px, py, cex = 0.65, col = "grey25") {
   for (i in seq_along(lab)) { w <- strwidth(lab[i], cex = cex)
     cand <- list(c(x[i] + dx, y[i]), c(x[i] - dx - w, y[i]), c(x[i] - w / 2, y[i] + 1.6 * h), c(x[i] - w / 2, y[i] - 1.6 * h),
                  c(x[i] - w / 2, y[i] + 3 * h), c(x[i] - w / 2, y[i] - 3 * h), c(x[i] - dx - w, y[i] - 1.6 * h), c(x[i] + dx, y[i] - 1.6 * h))
-    ok <- function(c) { l <- c[1]; r <- l + w; b <- c[2] - h / 2; t <- c[2] + h / 2
-      if (l < u[1] || r > u[2] || b < u[3] || t > u[4]) return(FALSE)
-      if (any(px > l - rx & px < r + rx & py > b - ry & py < t + ry)) return(FALSE)
-      !any(vapply(done, function(d) l < d[2] && r > d[1] && b < d[4] && t > d[3], TRUE)) }
-    k <- Find(ok, cand); if (is.null(k)) k <- cand[[1]]
+    cand <- c(cand, list(c(x[i] - 2 * dx - w, y[i] + 1.6 * h), c(x[i] - 2 * dx - w, y[i] - 3 * h), c(x[i] - w / 2, y[i] - 4.4 * h)))
+    bad <- function(c) { l <- c[1]; r <- l + w; b <- c[2] - h / 2; t <- c[2] + h / 2   # Inf if off the plot, else number of clashes
+      if (l < u[1] || r > u[2] || b < u[3] || t > u[4]) return(Inf)
+      sum(px > l - rx & px < r + rx & py > b - ry & py < t + ry) +
+        10 * sum(vapply(done, function(d) l < d[2] && r > d[1] && b < d[4] && t > d[3], TRUE)) }
+    sc <- vapply(cand, bad, 0); k <- cand[[which.min(sc)]]
     text(k[1], k[2], lab[i], adj = c(0, 0.5), cex = cex, col = col); done[[i]] <- c(k[1], k[1] + w, k[2] - h / 2, k[2] + h / 2) } }
 scatter_fit <- function(xvar, xlab, main, labels_n = 3, d = orbr, xget = function(s) s$OR_pp) {
   r2 <- c(); xs <- c(); ys <- c()
@@ -227,8 +238,13 @@ figs$f7 <- list(file = PNG("fig07_BR_vs_OR", 7.5, 4.8, {
   r2 <- scatter_fit("OR_pp", "Opportunity for Restoration (% potential - % existing)", "Benefit of Restoration vs Opportunity for Restoration")
   s <- orbr[orbr$storm == "1h_500yr", ]; top <- head(s[order(-s$OR_pp), ], 3)
   for (i in seq_len(nrow(top))) { z <- top$zone[i]; y <- orbr$BR_pp[orbr$zone == z & orbr$storm %in% ST]; x <- top$OR_pp[i]
-    t <- seq(0, 2 * pi, length.out = 80); cy <- mean(range(y)); ry <- diff(range(y)) / 2 + 3; rx <- 1.6
-    lines(x + rx * cos(t), cy + ry * sin(t), lty = 2, col = c("#1f77b4", "#2ca02c", "#ff7f0e")[i]); text(x, if (i == 3) cy - ry - 1.5 else cy + ry + 1.5, short(z), col = c("#1f77b4", "#2ca02c", "#ff7f0e")[i], cex = 0.75) }
+    u <- par("usr"); xr <- u[2] - u[1]; yr <- u[4] - u[3]   # ellipse and label sizes follow the axes
+    t <- seq(0, 2 * pi, length.out = 80); cy <- mean(range(y)); ry <- diff(range(y)) / 2 + 0.05 * yr; rx <- 0.022 * xr
+    col <- c("#1f77b4", "#2ca02c", "#ff7f0e")[i]; lines(x + rx * cos(t), cy + ry * sin(t), lty = 2, col = col)
+    w <- strwidth(short(z), cex = 0.75); lx <- min(max(x, u[1] + w / 2), u[2] - w / 2)
+    up <- cy + ry + 0.035 * yr; dn <- cy - ry - 0.035 * yr
+    ly <- if (i == 3 || up > u[4] - 0.02 * yr) dn else up; if (ly < u[3] + 0.02 * yr) ly <- up
+    text(lx, ly, short(z), col = col, cex = 0.75, xpd = NA) }
   par(mar = c(0, 0, 0, 0)); plot.new()
   legend("center", sprintf("%s rainfall   R² = %.4f", SL[rev(ST)], r2[rev(ST)]), col = SCOL[rev(ST)], pch = 19, bty = "n", horiz = TRUE, cex = 0.8)
 }))
@@ -283,12 +299,13 @@ CLP <- colorRampPalette(c("#f7f4f9", "#d4b9da", "#c994c7", "#dd1c77", "#67001f")
 bgmap <- function(v, pal, lo, hi) { k <- pmin(pmax(round((v - lo) / (hi - lo) * 99) + 1, 1), 100); k[is.na(k)] <- NA
   map_frame(); plot(st_geometry(bgv), col = ifelse(is.na(k), "grey85", pal[k]), border = NA, add = TRUE); borders(col = "grey30", lwd = 0.5); box(col = "grey40") }
 cl100 <- bgv$claims_n * bgv$frac_in / pmax(bgv$hh_in, 1) * 100; cl_hi <- ceiling(quantile(cl100, 0.95, na.rm = TRUE))
+br_hi <- max(1, ceiling(quantile(bgv$BR_pp, 0.98, na.rm = TRUE) / 5) * 5)   # colour range follows the data
 lxy <- st_as_sf(lots, coords = c("x", "y"), crs = st_crs(bgv))
 figs$f9 <- list(file = PNG("fig09_community_maps", 7.5, 7.6, {
   layout(matrix(1:8, 4, byrow = TRUE), heights = c(4, 0.75, 4, 0.75))
   par(mar = c(0.2, 0.2, 1.4, 0.2)); bgmap(bgv$svi, SVIP, 0, 1); mtext("a. Social vulnerability (SVI)", 3, 0.2, adj = 0.02, cex = 0.8, font = 2); scalebar()
-  par(mar = c(0.2, 0.2, 1.4, 0.2)); bgmap(bgv$BR_pp, YLGN, 0, 60); mtext("b. Local retention gain, 100-year (pp)", 3, 0.2, adj = 0.02, cex = 0.8, font = 2)
-  colorbar(SVIP, "0 (least)", "1 (most)", "SVI percentile (Texas)", x = c(0.15, 0.85)); colorbar(YLGN, "0", "60+", "BR (pp)", x = c(0.15, 0.85))
+  par(mar = c(0.2, 0.2, 1.4, 0.2)); bgmap(bgv$BR_pp, YLGN, 0, br_hi); mtext("b. Local retention gain, 100-year (pp)", 3, 0.2, adj = 0.02, cex = 0.8, font = 2)
+  colorbar(SVIP, "0 (least)", "1 (most)", "SVI percentile (Texas)", x = c(0.15, 0.85)); colorbar(YLGN, "0", paste0(br_hi, "+"), "BR (pp)", x = c(0.15, 0.85))
   par(mar = c(0.2, 0.2, 1.4, 0.2)); bgmap(cl100, CLP, 0, cl_hi); mtext("c. NFIP claims per 100 households", 3, 0.2, adj = 0.02, cex = 0.8, font = 2)
   par(mar = c(0.2, 0.2, 1.4, 0.2)); map_frame(); plot(outline, col = "grey95", border = NA, add = TRUE); borders(col = "grey30", lwd = 0.5)
   plot(st_geometry(lxy), add = TRUE, pch = 16, cex = 0.25, col = adjustcolor("#c0392b", 0.6)); box(col = "grey40"); mtext("d. Buyout lots (HCFCD-owned)", 3, 0.2, adj = 0.02, cex = 0.8, font = 2)

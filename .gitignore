@@ -28,3 +28,4 @@ analysis/summary_pages/
 
 # manuscript-style figures/tables (built by tools/manuscript_figures)
 analysis/manuscript_figures/
+analysis/manuscript_figures_fullWRS/

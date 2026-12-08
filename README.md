@@ -50,6 +50,7 @@ The model and analyses use base R only. Peak memory at county scale is about 1.5
 | `wet_cn_anchor` | `8` | C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous, as left behind by many flood buyouts) |
 | `huc12_codes` | `""` | `paper15`: CSV `paper_name,huc12` to select subwatersheds by code |
 | `hcfcd_file`, `wetpot_file` | `""` | local files if the county GIS or NOAA downloads fail |
+| `main_scenario` | `"WRS_full"` | scenario behind OR-BR, Monte Carlo, OAT, socio and the manuscript exports: `WRS_full` (all potential land, upper bound) or `WRS_undeveloped` (undeveloped land only) |
 | `socio` | `false` | real mode: add the community-scale analysis (block-group retention gain linked to CDC SVI, ACS, NFIP claims and HCFCD buyout lots) |
 
 ## Data sources (downloaded and cached under `analysis/data/`)

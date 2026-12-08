@@ -106,6 +106,13 @@ Real-run progress on the author's machine, study = hcfcd:
   above-median SVI; top-quartile-gain block groups hold 28% of households but 18% of NFIP claims; buyout
   lots 14x more frequent per household in the most vs least vulnerable fifth, and C-CAP 2021 maps 71% of
   them as developed (30 m pixels), so the buyout-to-grass bound cannot be checked from land cover.
+- 2026-12-08: `main_scenario` parameter ("WRS_full" default, or "WRS_undeveloped") selects the scenario behind OR-BR,
+  Monte Carlo, OAT, socio and the manuscript exports; full-vs-undeveloped comparisons are computed either way. Real run
+  hcfcd watershed pfds_zonal socio with WRS_undeveloped (outdir results_hcfcd_watershed_pfds_zonal_undev): runoff cut
+  6.5/9.2/9.8% (full 28.9/29.9/30.1%); median OR 9.1, median BR 1.4/3.6/4.2 pp; 19 of 20 criteria pass; no class changes
+  between storms; 11 HH watersheds (4 above-median SVI); BR with wetlands as grassland 4.9 -> 0.5 pp (100-yr);
+  concentration indices now negative (local -0.07 by SVI, -0.10 by income; watershed -0.12). Manuscript-style figures
+  (tools/manuscript_figures) are built from this run; the full-WRS set is kept locally in analysis/manuscript_figures_fullWRS.
 - Summary pages for co-authors are built by `tools/summary_pages/` (see its README); output in
   `analysis/summary_pages/` (gitignored). Their narrative text reflects results as of 2026-12-08.
 

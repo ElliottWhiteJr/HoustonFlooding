@@ -25,6 +25,7 @@ params:
   min_overlap_km2: 2       # hcfcd + huc12: drop HUC12 boundary slivers smaller than this
   hcfcd_file: ""           # hcfcd: optional local HCFCD watershed file, if the county GIS server is unreachable
   wetpot_file: ""          # optional local wetland-potential zip/.tif, if NOAA downloads fail
+  main_scenario: "WRS_full"  # scenario used for OR-BR, Monte Carlo, OAT, socio and manuscript exports: "WRS_full" (upper bound) or "WRS_undeveloped"
   socio: false             # real mode: add the community-scale (socioeconomic) analysis (Census, CDC SVI, FEMA, HCAD downloads)
 ---
 
@@ -1002,7 +1003,10 @@ The scenarios compared are the paper's full scenario (`WRS_full`, now labelled a
 
 ```{r scenarios}
 sc <- a_scenarios(lulc, inp$wetpot, zones, soil, zone_names, cn, storms)
-scn_df <- sc$df; cb <- sc$cb; scen <- sc$scen; cw <- sc$counts$WRS_full
+MAIN <- params$main_scenario
+if (!MAIN %in% c("WRS_full", "WRS_undeveloped")) stop("main_scenario must be WRS_full or WRS_undeveloped, not ", MAIN)
+scn_df <- sc$df; cb <- sc$cb; scen <- sc$scen; cw <- sc$counts[[MAIN]]
+cat("Main scenario (OR-BR, uncertainty, socio, exports):", MAIN, "\n")
 ```
 
 ```{r reproduction-fn}
@@ -1302,8 +1306,8 @@ classify <- function(OR, BR, mode = "median") {
   ifelse(hi_o & hi_b, "HH", ifelse(!hi_o & hi_b, "LH", ifelse(hi_o & !hi_b, "HL", "LL")))
 }
 
-a_orbr <- function(scn_df, names, draws, water_share, water_thresh = 0.2) {
-  d <- scn_df[scn_df$scenario == "WRS_full", ]; Z <- length(names); rows <- list()
+a_orbr <- function(scn_df, names, draws, water_share, water_thresh = 0.2, main = "WRS_full") {
+  d <- scn_df[scn_df$scenario == main, ]; Z <- length(names); rows <- list()
   for (st in unique(d$storm)) {
     s <- d[d$storm == st, ]; OR <- s$OR_pp; BR <- s$BR_pp; eff <- BR / pmax(OR, 1e-9)
     base <- classify(OR, BR)
@@ -1333,7 +1337,7 @@ a_orbr <- function(scn_df, names, draws, water_share, water_thresh = 0.2) {
 ```
 
 ```{r orbr}
-orbr <- a_orbr(scn_df, zone_names, mc$draws, cov$open_water_pct / 100)
+orbr <- a_orbr(scn_df, zone_names, mc$draws, cov$open_water_pct / 100, main = MAIN)
 r <- orbr[orbr$storm == storm_focus, ]
 class_col <- c(HH = "#1a9850", LH = "#4575b4", HL = "#fdae61", LL = "grey60")
 par(mar = c(4.5, 4.5, 2, 1))
@@ -1545,12 +1549,12 @@ a_socio_bg <- function(bg_px, B, lulc, wrs, soil, zones, storms, cn, pixel_area,
 
 # Joins block-group attributes (one row per bg, in bg order) and the unit-level ("shared") gain.
 #   attrs: data frame with pop, hh, svi, income and race counts; frac_in = in-area share of the BG
-socio_join <- function(bgr, attrs, scn_df, names, groups = NULL, grp = NULL) {
+socio_join <- function(bgr, attrs, scn_df, names, groups = NULL, grp = NULL, main = "WRS_full") {
   d <- cbind(bgr, attrs[bgr$bg, , drop = FALSE])
-  u <- scn_df[scn_df$scenario == "WRS_full", ]
+  u <- scn_df[scn_df$scenario == main, ]
   d$BR_shared <- u$BR_pp[match(paste(names[d$unit], d$storm), paste(u$zone, u$storm))]
   if (!is.null(groups) && !is.null(grp)) {
-    g <- grp[grp$scenario == "WRS_full", ]
+    g <- grp[grp$scenario == main, ]
     d$watershed <- groups[d$unit]
     d$BR_watershed <- g$BR_pp[match(paste(d$watershed, d$storm), paste(g$group, g$storm))]
   }
@@ -1838,12 +1842,12 @@ if (run_socio) {
 
 ```{r socio-run}
 if (run_socio) {
-  sbg <- a_socio_bg(bg_px, B, lulc, scen$WRS_full, soil, zones, storms, cn, inp$pixel_area, as.integer(params$wet_cn_anchor))
-  sd <- socio_join(sbg$df, attrs, scn_df, zone_names, inp$group, if (exists("grp")) grp else NULL)
+  sbg <- a_socio_bg(bg_px, B, lulc, scen[[MAIN]], soil, zones, storms, cn, inp$pixel_area, as.integer(params$wet_cn_anchor))
+  sd <- socio_join(sbg$df, attrs, scn_df, zone_names, inp$group, if (exists("grp")) grp else NULL, main = MAIN)
   sben <- a_socio_benefit(sd)
   starg <- a_socio_targeting(sd, sbg$xt, zone_names, orbr, storm_focus)
   sexp <- a_socio_exposure(sd)
-  sbuy <- a_socio_buyouts(lot_px, inp$lulc21, inp$wetpot, convertible(lulc, inp$wetpot), zones, bg_px, sd, zone_names, orbr, storm_focus)
+  sbuy <- a_socio_buyouts(lot_px, inp$lulc21, inp$wetpot, convertible(lulc, inp$wetpot, MAIN == "WRS_undeveloped"), zones, bg_px, sd, zone_names, orbr, storm_focus)
 }
 ```
 
@@ -1914,7 +1918,7 @@ w <- function(x, f) write.csv(x, file.path(outdir, f), row.names = FALSE)
 jsonlite::write_json(list(mode = params$mode, synthetic = !real, study = params$study, zone_level = params$zone_level,
                           n_zones = Z, zone_examples = head(zone_names, 3), storms = as.list(storm_mid), rain = params$rain,
                           cn_table = if (real) params$cn_table else "SYNTH_CN (illustrative)", cn_rel = params$cn_rel,
-                          wet_unc_max = params$wet_unc_max, wet_cn_anchor = params$wet_cn_anchor, knit_time = format(Sys.time())),
+                          wet_unc_max = params$wet_unc_max, wet_cn_anchor = params$wet_cn_anchor, main_scenario = MAIN, knit_time = format(Sys.time())),
                      file.path(outdir, "00_RUN_INFO.json"), auto_unbox = TRUE, pretty = TRUE)
 w(cov, "00_coverage.csv"); w(scn_df, "01_scenarios.csv")
 w(dec_full, "02_decomposition_full.csv"); w(dec_und, "02_decomposition_undeveloped.csv")
@@ -1940,12 +1944,12 @@ if (run_socio) {
 }
 # ---- manuscript-style exports (figures and tables built by tools/manuscript_figures/)
 shares <- data.frame(zone = zone_names, existing_pct = wetland_share(lulc, zones, soil, Z),
-                     potential_pct = wetland_share(scen$WRS_full, zones, soil, Z))
+                     potential_pct = wetland_share(scen[[MAIN]], zones, soil, Z))
 shares$OR_pp <- shares$potential_pct - shares$existing_pct
 w(shares, "15_wetland_shares.csv")
 lut <- make_lut(cn); hist_rows <- list(); ret_px <- list()
 for (sn in c("BAU", "WRS")) {
-  cnp <- cn_pixel(if (sn == "BAU") lulc else scen$WRS_full, soil, lut); ok <- zones >= 1 & !is.na(cnp)
+  cnp <- cn_pixel(if (sn == "BAU") lulc else scen[[MAIN]], soil, lut); ok <- zones >= 1 & !is.na(cnp)
   for (st in intersect(c("1h_1yr", "1h_100yr", "1h_500yr"), names(storms))) {
     P <- storms[[st]]; Pp <- if (length(P) > 1) P[zones[ok]] else P
     r <- 1 - runoff_depth(Pp, cnp[ok]) / Pp
@@ -1963,7 +1967,7 @@ if (real) {
   for (k in names(ret_px)) { r <- rast(grid); values(r) <- ret_px[[k]]
     writeRaster(r, file.path(outdir, sprintf("17_retention_%s.tif", k)), datatype = "INT2U", NAflag = 65535, overwrite = TRUE) }
   wm <- rep(NA_integer_, length(zones)); wm[zones >= 1 & lulc %in% WETLAND] <- 1L
-  wm[zones >= 1 & scen$WRS_full == RESTORED_CODE] <- 2L
+  wm[zones >= 1 & scen[[MAIN]] == RESTORED_CODE] <- 2L
   r <- rast(grid); values(r) <- wm; writeRaster(r, file.path(outdir, "17_wetland_map.tif"), datatype = "INT1U", NAflag = 255, overwrite = TRUE)
   st_write(gdf[, "name"], file.path(outdir, "17_zones.gpkg"), delete_dsn = TRUE, quiet = TRUE)
   if (!is.null(ws)) st_write(ws[, c("unit", "name")], file.path(outdir, "17_hcfcd_watersheds.gpkg"), delete_dsn = TRUE, quiet = TRUE)
