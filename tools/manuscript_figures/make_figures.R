@@ -397,3 +397,10 @@ doc <- add_tab(doc, tabs$t3); doc <- add_tab(doc, tabs$t4); for (k in c("f9", "f
 docx <- file.path(OUT, "wetland_hcfcd_tables_figures.docx"); print(doc, target = docx)
 writeLines(vapply(figs, function(f) paste0(basename(f$file), "\t", f$caption), ""), file.path(OUT, "figure_captions.txt"))
 cat("wrote", docx, "and", length(figs), "figures,", length(tabs), "tables to", OUT, "\n")
+# Table titles, notes and bold rows, plus document order, for tools/manuscript_figures/build_html.py
+meta <- lapply(tabs[c("t1", "t2", "t3", "t4", "t5")], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
+names(meta) <- sub("^t", "table", names(meta))
+jsonlite::write_json(list(tables = meta, order = list(
+  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08"),
+  part2 = c("table3", "table4", "fig09", "fig10", "fig11", "fig12", "fig13", "table5"))),
+  file.path(OUT, "tables_meta.json"), auto_unbox = TRUE, pretty = TRUE, null = "null")

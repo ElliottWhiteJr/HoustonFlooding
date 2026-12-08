@@ -9,3 +9,12 @@ The default `results_dir` is `analysis/results_hcfcd_watershed_pfds_zonal`. It m
 which writes the `15_`-`18_` exports and `14_socio_*`. Output goes to `analysis/manuscript_figures/`, which is gitignored:
 PNGs, table CSVs, `figure_captions.txt` and `wetland_hcfcd_tables_figures.docx`.
 Required R packages: sf, terra, officer, flextable.
+
+## HTML, PDF and methods infographic
+
+    python3 tools/manuscript_figures/build_html.py       # results.html (images embedded), uses tables_meta.json from make_figures.R
+    cp tools/manuscript_figures/methods.html analysis/manuscript_figures/
+    node tools/manuscript_figures/to_pdf.js              # results.pdf (Letter), methods.pdf (17 x 11 in) and methods.png
+
+`methods.html` is a one-page infographic of the method. Its numbers (watershed count, pixels, depths, residents,
+criteria passed) are written in by hand from the HCFCD watershed pfds_zonal run, so update them after a new run.
