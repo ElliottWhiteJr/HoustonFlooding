@@ -1355,6 +1355,40 @@ cols_show <- intersect(c("zone", "OR_pp", "BR_pp", "BR_per_OR", "class_median", 
 knitr::kable(head(r[order(-r$P_HH_mc), cols_show], top_n), digits = 3, row.names = FALSE)
 ```
 
+## Wetland curve-number range
+
+The CN table gives every wetland class CN = 1 (no runoff). That is the most favourable value possible, so every headline number is also reported over a range. Wetland classes 13-18 and restored wetlands move a fraction f of the way from their CN to the CN of the anchor class (`wet_cn_anchor`, grassland by default) on the same soil group: f = 0 is the table value, f = 1 means wetlands retain no more than grassland (the authors' accepted bound). Priority classes use the same median thresholds as above, with OR unchanged (it does not depend on CN).
+
+```{r wetland-cn-range-fn}
+a_wet_range <- function(cb, cw, cn, storms, names, or_pp, anchor = 8L, fs = c(0, 0.25, 0.5, 1)) {
+  rows <- list()
+  for (st in names(storms)) {
+    P <- storms[[st]]; base <- NULL
+    for (f in fs) {
+      cn_f <- wetland_cn(cn, f, anchor); d <- metrics(cb, cw, cn_f, P); L <- landscape(cb, cw, cn_f, P)
+      cls <- classify(or_pp, d$BR_pp); if (f == 0) base <- cls
+      rows[[length(rows) + 1]] <- rbind(
+        data.frame(zone = names, storm = st, f_to_anchor = f, BR_pp = d$BR_pp, runoff_cut_pct = d$runoff_cut_pct,
+                   R_bau = d$R_bau, R_wrs = d$R_wrs, class_median = cls, class_same_as_table_cn = cls == base),
+        data.frame(zone = "ALL (landscape)", storm = st, f_to_anchor = f, BR_pp = L$BR_pp, runoff_cut_pct = L$runoff_cut_pct,
+                   R_bau = L$R_bau, R_wrs = L$R_wrs, class_median = NA, class_same_as_table_cn = NA))
+    }
+  }
+  do.call(rbind, rows)
+}
+```
+
+```{r wetland-cn-range}
+or_main <- scn_df$OR_pp[scn_df$scenario == MAIN & scn_df$storm == names(storms)[1]]
+wrange <- a_wet_range(cb, cw, cn, storms, zone_names, or_main, as.integer(params$wet_cn_anchor))
+wl <- wrange[wrange$zone == "ALL (landscape)", ]
+knitr::kable(reshape(wl[, c("storm", "f_to_anchor", "BR_pp")], idvar = "storm", timevar = "f_to_anchor", direction = "wide"),
+             digits = 2, row.names = FALSE, caption = "Landscape BR (pp) by fraction f of the way from wetland CN to grassland CN")
+wz <- wrange[wrange$zone != "ALL (landscape)" & wrange$f_to_anchor == 1, ]
+cat(sprintf("%s: %d of %d zones keep their median class when wetlands act like grassland\n",
+            unique(wz$storm), tapply(wz$class_same_as_table_cn, wz$storm, sum)[unique(wz$storm)], length(zone_names)), sep = "")
+```
+
 ```{r orbr-map, eval = real, fig.height = 7}
 # Map of median-threshold classes; HCFCD watershed outlines when running at county scale
 if (real) {
@@ -1987,7 +2021,7 @@ if (run_socio) {
     w(data.frame(x = xy[, 1], y = xy[, 2], year = lot_year), "14_socio_buyout_lots_xy.csv")
   }
 }
-w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")
+w(wrange, "19_wetland_cn_range.csv"); w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")
 jsonlite::write_json(summ, file.path(outdir, "08_summary.json"), auto_unbox = TRUE, pretty = TRUE)
 list.files(outdir)
 ```

@@ -31,6 +31,10 @@ PNG <- function(name, w, h, code) {
 zones <- st_read(file.path(RES, "17_zones.gpkg"), quiet = TRUE)
 names(zones)[names(zones) == "name"] <- "zone"
 scn <- rd("01_scenarios.csv"); orbr <- rd("06_orbr_robustness.csv"); shares <- rd("15_wetland_shares.csv")
+# wetland curve-number range (f = fraction of the way from wetland CN to grassland CN); older runs lack it
+wr <- if (file.exists(file.path(RES, "19_wetland_cn_range.csv"))) rd("19_wetland_cn_range.csv") else NULL
+WALL <- "ALL (landscape)"
+wget <- function(st, f, col = "BR_pp", zone = WALL) { r <- wr[wr$storm == st & wr$f_to_anchor == f & wr$zone %in% zone, ]; r[[col]][match(zone, r$zone)] }
 hist <- rd("16_retention_hist.csv"); lcc <- rd("18_lc_1996_2021_classes.csv"); cov <- rd("00_coverage.csv")
 depth <- if (file.exists(file.path(RES, "12_zone_depths_pfds.csv"))) rd("12_zone_depths_pfds.csv") else NULL
 prof <- rd("14_socio_unit_profile.csv"); targ <- rd("14_socio_targeting_units.csv"); bgd <- rd("14_socio_blockgroups.csv")
@@ -224,18 +228,20 @@ place_labels <- function(x, y, lab, px, py, cex = 0.65, col = "grey25") {
         10 * sum(vapply(done, function(d) l < d[2] && r > d[1] && b < d[4] && t > d[3], TRUE)) }
     sc <- vapply(cand, bad, 0); k <- cand[[which.min(sc)]]
     text(k[1], k[2], lab[i], adj = c(0, 0.5), cex = cex, col = col); done[[i]] <- c(k[1], k[1] + w, k[2] - h / 2, k[2] + h / 2) } }
-scatter_fit <- function(xvar, xlab, main, labels_n = 3, d = orbr, xget = function(s) s$OR_pp) {
+scatter_fit <- function(xvar, xlab, main, labels_n = 3, d = orbr, xget = function(s) s$OR_pp, bars = FALSE) {
   r2 <- c(); xs <- c(); ys <- c()
   for (st in ST) { s <- d[d$storm == st, ]; xs <- c(xs, xget(s)); ys <- c(ys, s$BR_pp) }
   plot(NA, xlim = c(0, max(xs) * 1.05), ylim = c(0, max(ys) * 1.12), xlab = xlab, ylab = "Benefit of Restoration (WRS - BAU, pp)", main = main, cex.main = 1, font.main = 1)
   grid(col = "grey90", lty = 2)
   for (st in rev(ST)) { s <- d[d$storm == st, ]; x <- xget(s); m <- lm(s$BR_pp ~ x); r2[st] <- summary(m)$r.squared
-    xx <- range(x); lines(xx, predict(m, data.frame(x = xx)), col = SCOL[st], lty = 2); points(x, s$BR_pp, pch = 19, col = SCOL[st], cex = 0.9) }
+    xx <- range(x); lines(xx, predict(m, data.frame(x = xx)), col = SCOL[st], lty = 2)
+    if (bars && !is.null(wr)) segments(x, wget(st, 1, zone = s$zone), x, s$BR_pp, col = adjustcolor(SCOL[st], 0.45), lwd = 2.2)
+    points(x, s$BR_pp, pch = 19, col = SCOL[st], cex = 0.9) }
   r2
 }
 figs$f7 <- list(file = PNG("fig07_BR_vs_OR", 7.5, 4.8, {
   layout(matrix(1:2, 2), heights = c(6, 0.8)); par(mar = c(3.4, 3.6, 2, 1), mgp = c(2.2, 0.6, 0))
-  r2 <- scatter_fit("OR_pp", "Opportunity for Restoration (% potential - % existing)", "Benefit of Restoration vs Opportunity for Restoration")
+  r2 <- scatter_fit("OR_pp", "Opportunity for Restoration (% potential - % existing)", "Benefit of Restoration vs Opportunity for Restoration", bars = TRUE)
   s <- orbr[orbr$storm == "1h_500yr", ]; top <- head(s[order(-s$OR_pp), ], 3)
   for (i in seq_len(nrow(top))) { z <- top$zone[i]; y <- orbr$BR_pp[orbr$zone == z & orbr$storm %in% ST]; x <- top$OR_pp[i]
     u <- par("usr"); xr <- u[2] - u[1]; yr <- u[4] - u[3]   # ellipse and label sizes follow the axes
@@ -264,6 +270,25 @@ nchg <- sum(sapply(zones$zone, function(z) length(unique(orbr$class_median[orbr$
 figs$f8$caption <- sprintf("Figure 8. Restoration-priority categories across the %d HCFCD watersheds for the 1-, 100- and 500-year design storms (median thresholds; median OR %s pp, median BR %s, %s and %s pp). %d watersheds change category between storms.",
   nZ, fmt(median(orbr$OR_pp[orbr$storm == ST[1]])), fmt(median(orbr$BR_pp[orbr$storm == ST[1]])), fmt(median(orbr$BR_pp[orbr$storm == ST[2]])), fmt(median(orbr$BR_pp[orbr$storm == ST[3]])), nchg)
 
+# Table 6. headline numbers across the wetland curve-number range
+if (!is.null(wr)) {
+  FS <- c(0, 0.25, 0.5, 1); zn <- unique(wr$zone[wr$zone != WALL])
+  row <- function(meas, fun) do.call(rbind, lapply(ST, function(st) { v <- vapply(FS, function(f) fun(st, f), ""); data.frame(Measure = meas, Storm = SL[st], t(v), check.names = FALSE) }))
+  t6 <- rbind(row("Runoff cut, whole region (%)", function(st, f) fmt(wget(st, f, "runoff_cut_pct"))),
+              row("Mean retention gain, whole region (pp)", function(st, f) fmt(wget(st, f))),
+              row("Median watershed BR (pp)", function(st, f) fmt(median(wget(st, f, zone = zn)))),
+              row(sprintf("Watersheds keeping their priority class (of %d)", length(zn)), function(st, f) as.character(sum(as.logical(wget(st, f, "class_same_as_table_cn", zn))))))
+  names(t6)[3:6] <- c("Table CN = 1 (f = 0)", "f = 0.25", "f = 0.5", "Grassland-like (f = 1)")
+  tabs$t6 <- list(title = "Table 6. Headline results across the wetland curve-number range.", df = t6,
+    note = sprintf("Existing and restored wetlands move a fraction f of the way from the table value (CN = 1, no runoff) to the grassland curve number on the same soil group (C-CAP class %s). Priority classes use median thresholds; OR does not depend on CN.", info$wet_cn_anchor))
+  cut1 <- function(st) wget(st, 1, "runoff_cut_pct"); cut0 <- function(st) wget(st, 0, "runoff_cut_pct")
+  figs$f5$caption <- paste0(figs$f5$caption, sprintf(" If wetlands retain only as much as grassland, the regional runoff cut falls from %s%%, %s%% and %s%% to %s%%, %s%% and %s%% (Table 6).",
+    fmt(cut0(ST[1])), fmt(cut0(ST[2])), fmt(cut0(ST[3])), fmt(cut1(ST[1])), fmt(cut1(ST[2])), fmt(cut1(ST[3]))))
+  figs$f7$caption <- paste0(figs$f7$caption, " Vertical bars run from each point down to its value if wetlands retain only as much as grassland (upper end of the wetland curve-number range).")
+  keep1 <- sapply(ST, function(st) sum(as.logical(wget(st, 1, "class_same_as_table_cn", zn))))
+  figs$f8$caption <- paste0(figs$f8$caption, sprintf(" If wetlands retain only as much as grassland, %d, %d and %d of %d watersheds keep their category.", keep1[1], keep1[2], keep1[3], length(zn)))
+}
+
 # ================================================================== socioeconomic analogues
 tabs$t3 <- list(title = "Table 3. Data sources used for the community-scale (socioeconomic) analysis.",
   df = data.frame(`Layer/Data` = c("Census geography", "Population and households", "Social vulnerability", "Flood insurance claims", "Buyouts (proxy)"),
@@ -282,13 +307,13 @@ p <- p[order(-p$BR_pp), ]
 t4d <- data.frame(Name = short(p$zone), Residents = fmt(p$population, 0), `Median household income ($)` = fmt(p$income_mean, 0),
                   `Minority (%)` = fmt(p$minority_pct, 0), `Renters (%)` = fmt(p$renter_pct, 0), SVI = fmt(p$svi_mean, 2),
                   `Residents in high-SVI tracts (%)` = fmt(p$pop_share_svi_75, 0), `NFIP claims per 1,000 residents` = fmt(p$claims_per_1000_res, 1),
-                  `Buyout lots` = fmt(p$buyout_lots, 0), `BR, 100-yr (pp)` = fmt(p$BR_pp, 1), `Priority class` = p$class_median, check.names = FALSE)
+                  `Buyout lots` = fmt(p$buyout_lots, 0), `BR, 100-yr (pp)` = fmt(p$BR_pp, 1), `BR if wetlands act like grassland (pp)` = if (is.null(wr)) "" else fmt(wget(ST[2], 1, zone = p$zone), 1), `Priority class` = p$class_median, check.names = FALSE)
 ms2 <- function(x, d = 1) sprintf("%s ± %s", fmt(mean(x, na.rm = TRUE), d), fmt(sd(x, na.rm = TRUE), d))
 t4d <- rbind(t4d, data.frame(Name = "Average (± Standard Deviation)", Residents = ms2(p$population, 0), `Median household income ($)` = ms2(p$income_mean, 0),
   `Minority (%)` = ms2(p$minority_pct, 0), `Renters (%)` = ms2(p$renter_pct, 0), SVI = ms2(p$svi_mean, 2), `Residents in high-SVI tracts (%)` = ms2(p$pop_share_svi_75, 0),
-  `NFIP claims per 1,000 residents` = ms2(p$claims_per_1000_res, 1), `Buyout lots` = ms2(p$buyout_lots, 0), `BR, 100-yr (pp)` = ms2(p$BR_pp, 1), `Priority class` = "", check.names = FALSE))
+  `NFIP claims per 1,000 residents` = ms2(p$claims_per_1000_res, 1), `Buyout lots` = ms2(p$buyout_lots, 0), `BR, 100-yr (pp)` = ms2(p$BR_pp, 1), `BR if wetlands act like grassland (pp)` = if (is.null(wr)) "" else ms2(wget(ST[2], 1, zone = p$zone), 1), `Priority class` = "", check.names = FALSE))
 tabs$t4 <- list(title = sprintf("Table 4. Socioeconomic profile of the %d HCFCD watersheds, ordered by Benefit of Restoration for the 100-year storm.", nZ), df = t4d, bold = which(p$double_priority %in% c(TRUE, "TRUE")),
-  note = "Population-weighted means of block-group values (income: mean of block-group medians). Minority = all residents except non-Hispanic White. Bold: high-priority (HH) watersheds with above-median SVI.")
+  note = "Population-weighted means of block-group values (income: mean of block-group medians). Minority = all residents except non-Hispanic White. Bold: high-priority (HH) watersheds with above-median SVI. BR if wetlands act like grassland: existing and restored wetlands retain no more than grassland on the same soil (upper end of the wetland curve-number range).")
 
 # Figure 9. block-group maps
 B100 <- bgd[bgd$storm == "1h_100yr", ]; bgv <- st_transform(bgg, crs(wmap)); bgv <- merge(bgv, B100, by = "GEOID")
@@ -407,7 +432,7 @@ add_tab <- function(doc, t) { doc <- cap(doc, t$title); doc <- body_add_flextabl
 add_fig <- function(doc, f, w = 6.5) { d <- dim(png::readPNG(f$file, native = TRUE)); doc <- body_add_img(doc, f$file, width = w, height = w * d[1] / d[2]); doc <- cap(doc, f$caption); body_add_par(doc, "") }
 doc <- body_add_fpar(doc, fpar(ftext("Part 1. Runoff model", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t1); for (k in c("f2", "f3", "f4", "f5")) doc <- add_fig(doc, figs[[k]])
-doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]])
+doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]]); if (!is.null(tabs$t6)) doc <- add_tab(doc, tabs$t6)
 doc <- body_add_break(doc)
 doc <- body_add_fpar(doc, fpar(ftext("Part 2. Community scale", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t3); doc <- add_tab(doc, tabs$t4); for (k in c("f9", "f10", "f11", "f12", "f13")) doc <- add_fig(doc, figs[[k]]); doc <- add_tab(doc, tabs$t5)
@@ -415,9 +440,9 @@ docx <- file.path(OUT, "wetland_hcfcd_tables_figures.docx"); print(doc, target =
 writeLines(vapply(figs, function(f) paste0(basename(f$file), "\t", f$caption), ""), file.path(OUT, "figure_captions.txt"))
 cat("wrote", docx, "and", length(figs), "figures,", length(tabs), "tables to", OUT, "\n")
 # Table titles, notes and bold rows, plus document order, for tools/manuscript_figures/build_html.py
-meta <- lapply(tabs[c("t1", "t2", "t3", "t4", "t5")], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
+meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
 names(meta) <- sub("^t", "table", names(meta))
 jsonlite::write_json(list(tables = meta, order = list(
-  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08"),
+  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6"),
   part2 = c("table3", "table4", "fig09", "fig10", "fig11", "fig12", "fig13", "table5"))),
   file.path(OUT, "tables_meta.json"), auto_unbox = TRUE, pretty = TRUE, null = "null")
