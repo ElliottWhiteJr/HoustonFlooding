@@ -25,6 +25,7 @@ params:
   min_overlap_km2: 2       # hcfcd + huc12: drop HUC12 boundary slivers smaller than this
   hcfcd_file: ""           # hcfcd: optional local HCFCD watershed file, if the county GIS server is unreachable
   wetpot_file: ""          # optional local wetland-potential zip/.tif, if NOAA downloads fail
+  socio: false             # real mode: add the community-scale (socioeconomic) analysis (Census, CDC SVI, FEMA, HCAD downloads)
 ---
 
 ```{r setup, include=FALSE}
@@ -1484,7 +1485,397 @@ Not a pass/fail criterion, but the key realism statistic: for `storm_focus` the 
 
 Also not a pass/fail criterion: if wetlands (existing and restored) retained no more than the anchor class (`wet_cn_anchor` = `r params$wet_cn_anchor`), the landscape retention gain for `storm_focus` would be **`r round(summ[[storm_focus]]$landscape_BR_pp_wetland_cn_100pct, 2)` pp**, and the lowest rank correlation across the wetland-CN variants is **`r round(summ[[storm_focus]]$min_rank_rho_oat_wetland_cn, 3)`**.
 
-# 10. Write outputs
+# 10. Community-scale impacts (socioeconomic)
+
+Who lives where the modelled retention gain occurs? This section links the scenario results to residents at census block-group scale: CDC/ATSDR Social Vulnerability Index (SVI, census tracts, Texas ranking), ACS 5-year estimates for block groups (population, race/ethnicity, median household income, tenure), NFIP flood-insurance claims (FEMA), and buyout lots, approximated by residential lots owned by the Harris County Flood Control District (HCAD parcels). It runs when `socio: true`; the self-test always runs it on synthetic data.
+
+Block groups are rasterized onto the model grid, so their retention and avoided runoff come directly from the pixels (exact, as for any other zone set). Two attributions of benefit are reported because retention here is **local runoff generation**, not flood depth at a home:
+
+* **local**: residents are credited with the change in retention on the land of their own block group;
+* **shared**: residents are credited with the change for the whole analysis unit (HUC12 or watershed) their block group falls in, a simple stand-in for benefits passed downstream within a watershed.
+
+Neither is a damage or inundation estimate: that needs routing and hydraulics, which this model does not have. The results describe who is near the change in runoff generation, and whether the prioritisation favours or bypasses vulnerable communities. Block-group values are averages (ecological inference), ACS estimates carry margins of error, and a block group that straddles the study-area edge keeps only its in-area share of population (uniform-density assumption).
+
+```{r socio-fns}
+# ===================================================== community-scale (socioeconomic) analysis
+run_socio <- if (real) isTRUE(params$socio) else TRUE
+
+# Population-weighted k-tile group (1 = lowest values) for x with weights w.
+wtile <- function(x, w, k = 5) {
+  g <- rep(NA_integer_, length(x)); ok <- which(!is.na(x) & w > 0)
+  if (!length(ok)) return(g)
+  o <- ok[order(x[ok])]; cw <- cumsum(w[o]) / sum(w[o])
+  g[o] <- pmin(k, floor((cw - w[o] / (2 * sum(w[o]))) * k) + 1L)
+  g
+}
+# Population-weighted concentration index of x over a ranking variable (ascending = least to most
+# disadvantaged). > 0: x is concentrated among the more disadvantaged; < 0: among the less disadvantaged.
+conc_index <- function(x, rank_by, w) {
+  ok <- !is.na(x) & !is.na(rank_by) & w > 0
+  x <- x[ok]; w <- w[ok]; o <- order(rank_by[ok]); x <- x[o]; w <- w[o]
+  W <- sum(w); fr <- (cumsum(w) - w / 2) / W; mu <- sum(w * x) / W
+  if (!is.finite(mu) || mu == 0) return(NA_real_)
+  2 * sum(w * (x - mu) * (fr - 0.5)) / (W * mu)
+}
+wmean <- function(x, w) { ok <- !is.na(x) & !is.na(w) & w > 0; if (!any(ok)) NA_real_ else sum(x[ok] * w[ok]) / sum(w[ok]) }
+
+# Retention and avoided runoff per block group, straight from the pixels.
+#   bg_px: block-group index per pixel (1..B, 0 = none), already set to 0 outside the study area.
+#   Each block group takes the design depth of the analysis unit that holds most of its pixels.
+a_socio_bg <- function(bg_px, B, lulc, wrs, soil, zones, storms, cn, pixel_area, wet_anchor) {
+  Z <- max(zones); inb <- bg_px >= 1 & zones >= 1
+  xt <- matrix(tabulate(bg_px[inb] + B * (zones[inb] - 1L), B * Z), B, Z)      # pixels of BG b in unit z
+  major <- ifelse(rowSums(xt) > 0, max.col(xt, ties.method = "first"), NA_integer_)
+  cb <- count_table(bg_px, lulc, soil, B); cw <- count_table(bg_px, wrs, soil, B)
+  valid <- apply(cb, 1, sum)
+  conv <- tabulate(bg_px[bg_px >= 1 & wrs != lulc & lulc >= 0 & soil >= 1], B)
+  cn_g <- wetland_cn(cn, 1, wet_anchor)
+  rows <- lapply(names(storms), function(st) {
+    P <- storms[[st]]; Pb <- if (length(P) > 1) P[ifelse(is.na(major), 1L, major)] else P
+    m <- metrics(cb, cw, cn, Pb); g <- metrics(cb, cw, cn_g, Pb)
+    d <- data.frame(bg = seq_len(B), storm = st, P_mm = Pb, unit = major, valid_px = valid,
+                    converted_pct = conv / pmax(valid, 1) * 100, R_bau = m$R_bau, R_wrs = m$R_wrs, BR_pp = m$BR_pp,
+                    BR_pp_grass = g$BR_pp, Q_bau_mm = m$Q_bau_mm, Q_wrs_mm = m$Q_wrs_mm,
+                    avoided_m3 = (m$Q_bau_mm - m$Q_wrs_mm) / 1000 * valid * pixel_area)
+    d[valid == 0, c("R_bau", "R_wrs", "BR_pp", "BR_pp_grass", "Q_bau_mm", "Q_wrs_mm")] <- NA
+    d
+  })
+  list(df = do.call(rbind, rows), xt = xt)
+}
+
+# Joins block-group attributes (one row per bg, in bg order) and the unit-level ("shared") gain.
+#   attrs: data frame with pop, hh, svi, income and race counts; frac_in = in-area share of the BG
+socio_join <- function(bgr, attrs, scn_df, names, groups = NULL, grp = NULL) {
+  d <- cbind(bgr, attrs[bgr$bg, , drop = FALSE])
+  u <- scn_df[scn_df$scenario == "WRS_full", ]
+  d$BR_shared <- u$BR_pp[match(paste(names[d$unit], d$storm), paste(u$zone, u$storm))]
+  if (!is.null(groups) && !is.null(grp)) {
+    g <- grp[grp$scenario == "WRS_full", ]
+    d$watershed <- groups[d$unit]
+    d$BR_watershed <- g$BR_pp[match(paste(d$watershed, d$storm), paste(g$group, g$storm))]
+  }
+  d$w <- d$pop * d$frac_in; d$hh_in <- d$hh * d$frac_in
+  d$avoided_m3_pc <- ifelse(d$w > 0, d$avoided_m3 / d$w, NA)
+  d
+}
+
+RACE_COLS <- c(Hispanic = "hispanic", `Black (non-Hispanic)` = "black", `White (non-Hispanic)` = "white",
+               `Asian (non-Hispanic)` = "asian", `Other / multiple` = "other")
+
+# Who benefits: population-weighted benefit by SVI quintile, income quintile and race/ethnicity,
+# plus concentration indices (benefit concentrated among more or less disadvantaged residents).
+a_socio_benefit <- function(d, n_boot = 200, seed = 1) {
+  out <- list(); ci <- list(); set.seed(seed)
+  bcols <- intersect(c("BR_pp", "BR_shared", "BR_watershed", "BR_pp_grass", "avoided_m3_pc"), names(d))
+  for (st in unique(d$storm)) {
+    s <- d[d$storm == st & d$w > 0 & !is.na(d$BR_pp), ]
+    s$svi_q <- wtile(s$svi, s$w); s$inc_q <- wtile(-s$income, s$w)     # income quintile 5 = lowest income
+    summ_by <- function(dim, lev, w) {
+      do.call(rbind, lapply(sort(unique(lev[!is.na(lev)])), function(l) { i <- which(lev == l)
+        data.frame(storm = st, dimension = dim, level = l, population = sum(w[i]),
+                   t(sapply(bcols, function(b) wmean(s[[b]][i], w[i]))), check.names = FALSE) }))
+    }
+    out[[length(out) + 1]] <- summ_by("SVI quintile (5 = most vulnerable)", s$svi_q, s$w)
+    out[[length(out) + 1]] <- summ_by("Income quintile (5 = lowest income)", s$inc_q, s$w)
+    out[[length(out) + 1]] <- do.call(rbind, lapply(names(RACE_COLS), function(r) { w <- s[[RACE_COLS[[r]]]] * s$frac_in
+      data.frame(storm = st, dimension = "Race/ethnicity", level = r, population = sum(w),
+                 t(sapply(bcols, function(b) wmean(s[[b]], w))), check.names = FALSE) }))
+    out[[length(out) + 1]] <- data.frame(storm = st, dimension = "All residents", level = "all", population = sum(s$w),
+                                         t(sapply(bcols, function(b) wmean(s[[b]], s$w))), check.names = FALSE)
+    for (rk in c("svi", "income")) {
+      rv <- if (rk == "svi") s$svi else -s$income
+      for (b in bcols) {
+        est <- conc_index(s[[b]], rv, s$w)
+        bt <- replicate(n_boot, { i <- sample.int(nrow(s), replace = TRUE); conc_index(s[[b]][i], rv[i], s$w[i]) })
+        ci[[length(ci) + 1]] <- data.frame(storm = st, ranked_by = if (rk == "svi") "SVI (most vulnerable last)" else "income (lowest last)",
+                                           benefit = b, CI = est, CI_p05 = quantile(bt, .05, na.rm = TRUE),
+                                           CI_p95 = quantile(bt, .95, na.rm = TRUE), row.names = NULL)
+      }
+    }
+  }
+  list(groups = do.call(rbind, out), conc = do.call(rbind, ci))
+}
+
+# Targeting: residents and vulnerability of every analysis unit next to its OR-BR class.
+a_socio_targeting <- function(d, xt, names, orbr, storm) {
+  s <- d[d$storm == storm, ]; s <- s[order(s$bg), ]
+  share <- xt / pmax(rowSums(xt), 1)                      # where each BG's in-area pixels lie
+  w <- ifelse(is.na(s$w), 0, s$w)
+  pop <- colSums(share * w); svi_w <- colSums(share * w * ifelse(is.na(s$svi), 0, s$svi))
+  hi <- colSums(share * w * (!is.na(s$svi) & s$svi >= 0.75))
+  den_svi <- colSums(share * w * !is.na(s$svi))
+  claims <- if ("claims_n" %in% names(s)) colSums(share * ifelse(is.na(s$claims_n), 0, s$claims_n)) else NA
+  r <- orbr[orbr$storm == storm, ]
+  t <- data.frame(zone = names, population = pop, svi_mean = svi_w / pmax(den_svi, 1e-9),
+                  pop_share_svi_75 = hi / pmax(den_svi, 1e-9) * 100, claims = claims,
+                  claims_per_1000_res = claims / pmax(pop, 1) * 1000,
+                  OR_pp = r$OR_pp[match(names, r$zone)], BR_pp = r$BR_pp[match(names, r$zone)],
+                  class_median = r$class_median[match(names, r$zone)], consensus_2of3 = r$consensus_2of3[match(names, r$zone)],
+                  P_HH_mc = r$P_HH_mc[match(names, r$zone)])
+  t$svi_above_median <- t$svi_mean >= median(t$svi_mean[t$population > 0], na.rm = TRUE)
+  t$double_priority <- t$class_median == "HH" & t$svi_above_median
+  t[order(-t$BR_pp), ]
+}
+
+# Block-group overlap of large local gain and high vulnerability, and flood-claim context.
+a_socio_exposure <- function(d) {
+  do.call(rbind, lapply(unique(d$storm), function(st) {
+    s <- d[d$storm == st & d$w > 0 & !is.na(d$BR_pp), ]
+    topq <- s$BR_pp >= quantile(s$BR_pp, 0.75, na.rm = TRUE)
+    hv <- !is.na(s$svi) & s$svi >= 0.75
+    cl <- if ("claims_n" %in% names(s)) ifelse(is.na(s$claims_n), 0, s$claims_n) * s$frac_in else rep(NA, nrow(s))
+    rate <- cl / pmax(s$hh_in, 1) * 100
+    data.frame(storm = st, block_groups = nrow(s), residents = sum(s$w),
+               residents_topBR_quartile = sum(s$w[topq]), residents_svi75 = sum(s$w[hv]),
+               residents_topBR_and_svi75 = sum(s$w[topq & hv]),
+               share_svi75_in_topBR_pct = sum(s$w[topq & hv]) / max(sum(s$w[hv]), 1) * 100,
+               claims = sum(cl), share_claims_in_topBR_pct = sum(cl[topq]) / max(sum(cl), 1e-9) * 100,
+               share_households_in_topBR_pct = sum(s$hh_in[topq]) / max(sum(s$hh_in), 1e-9) * 100,
+               rho_BR_vs_claims_per_100hh = spearman(s$BR_pp[s$hh_in > 0], rate[s$hh_in > 0]),
+               rho_BR_vs_svi = spearman(s$BR_pp[!is.na(s$svi)], s$svi[!is.na(s$svi)]))
+  }))
+}
+
+# Buyout linkage: what the bought-out lots are now and whether the WRS would restore them.
+#   lot_px: pixel index of each lot; lulc_raw: C-CAP 2021 codes; m_conv: WRS-convertible mask.
+a_socio_buyouts <- function(lot_px, lulc_raw, wetpot, m_conv, zones, bg_px, d, names, orbr, storm) {
+  ok <- !is.na(lot_px) & lot_px >= 1 & lot_px <= length(zones); lp <- lot_px[ok]
+  inz <- zones[lp] >= 1; lp <- lp[inz]
+  grp <- names(LC_GROUP_CODES)[lc_group(lulc_raw[lp])]; grp[is.na(grp)] <- "Other"
+  cover <- as.data.frame(table(land_cover_2021 = grp), stringsAsFactors = FALSE)
+  cover$share_pct <- cover$Freq / sum(cover$Freq) * 100
+  wp <- as.data.frame(table(wetland_potential = wetpot[lp]), stringsAsFactors = FALSE)
+  r <- orbr[orbr$storm == storm, ]; zl <- names[zones[lp]]
+  by_class <- as.data.frame(table(class_median = r$class_median[match(zl, r$zone)]), stringsAsFactors = FALSE)
+  s <- d[d$storm == storm & d$w > 0, ]; s$svi_q <- wtile(s$svi, s$w)
+  q <- s$svi_q[match(bg_px[lp], s$bg)]
+  by_svi <- do.call(rbind, lapply(1:5, function(k) data.frame(svi_quintile = k, lots = sum(q == k, na.rm = TRUE),
+                                                              households = sum(s$hh_in[s$svi_q == k], na.rm = TRUE))))
+  by_svi$lots_per_1000_hh <- by_svi$lots / pmax(by_svi$households, 1) * 1000
+  list(n_lots = length(lp), n_outside = sum(!inz) + sum(!ok), cover = cover, wetpot = wp, by_class = by_class,
+       by_svi = by_svi, share_convertible_pct = mean(m_conv[lp]) * 100,
+       share_wetpot_5to9_pct = mean(wetpot[lp] %in% WP_CLASSES) * 100)
+}
+```
+
+```{r socio-data, eval = real}
+# ------------------------------------------------------------- socioeconomic downloads (real mode)
+if (real && run_socio) {
+  SOCIO_YEAR <- 2022                     # ACS 2018-2022 and SVI 2022 (the SVI is built from that ACS)
+  TIGER_URL <- function(layer) sprintf("https://www2.census.gov/geo/tiger/TIGER%d/%s/tl_%d_48_%s.zip",
+                                       SOCIO_YEAR, toupper(layer), SOCIO_YEAR, tolower(layer))
+  ACS_URL <- function(tbl) sprintf("https://www2.census.gov/programs-surveys/acs/summary_file/%d/table-based-SF/data/5YRData/acsdt5y%d-%s.dat",
+                                   SOCIO_YEAR, SOCIO_YEAR, tolower(tbl))
+  SVI_URL <- sprintf("https://svi.cdc.gov/Documents/Data/%d/csv/states/Texas.csv", SOCIO_YEAR)   # Texas ranking
+  NFIP_URL <- "https://www.fema.gov/api/open/v3/NfipClaims"
+  HCAD_URL <- "https://www.gis.hctx.net/arcgis/rest/services/HCAD/Parcels/MapServer/0/query"
+  # HCFCD-owned subdivision lots ("LT n BLK m"): HCFCD buys out flood-prone homes lot by lot, while its
+  # channels and basins are mostly unplatted tracts ("TR ..."), so lots are a proxy for buyouts.
+  HCAD_LOTS_WHERE <- "owner_name_1 LIKE '%FLOOD CONTROL%' AND (legal_dscr_1 LIKE 'LT %' OR legal_dscr_1 LIKE 'LTS %')"
+
+  fetch_file <- function(url, dest, min_bytes = 1e4) {
+    if (file.exists(dest)) return(dest)
+    dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+    tmp <- paste0(dest, ".part"); on.exit(unlink(tmp), add = TRUE)
+    cat("downloading", url, "\n")
+    r <- tryCatch(GET(url, UA, write_disk(tmp, overwrite = TRUE), timeout(1800)), error = function(e) e)
+    if (inherits(r, "error")) stop("download failed: ", url, ": ", conditionMessage(r), call. = FALSE)
+    head_txt <- function() substr(paste(readLines(tmp, n = 5, warn = FALSE), collapse = " "), 1, 300)
+    if (status_code(r) >= 400) stop(sprintf("download failed: %s: HTTP %d. Reply starts: %s", url, status_code(r), head_txt()), call. = FALSE)
+    if (file.size(tmp) < min_bytes) stop(sprintf("download failed: %s: only %d bytes. Reply starts: %s", url, file.size(tmp), head_txt()), call. = FALSE)
+    file.rename(tmp, dest); dest
+  }
+
+  # TIGER block groups (2020 geography) that intersect the study area, with GEOID and land area.
+  fetch_blockgroups <- function(gdf) {
+    zf <- fetch_file(TIGER_URL("bg"), file.path(DATA, "socio", basename(TIGER_URL("bg"))), 1e6)
+    ex <- file.path(DATA, "socio", "bg"); if (!dir.exists(ex)) unzip(zf, exdir = ex)
+    bg <- st_read(list.files(ex, "\\.shp$", full.names = TRUE)[1], quiet = TRUE)
+    fp <- st_transform(st_union(st_make_valid(gdf)), st_crs(bg))
+    bg <- bg[lengths(st_intersects(bg, fp)) > 0, c("GEOID", "ALAND")]
+    cat(sprintf("block groups intersecting the study area: %d (counties: %s)\n", nrow(bg),
+                paste(sort(unique(substr(bg$GEOID, 3, 5))), collapse = ", ")))
+    bg
+  }
+
+  # One ACS summary-file table, block-group rows only, for the given GEOIDs.
+  acs_table <- function(tbl, geoids) {
+    f <- fetch_file(ACS_URL(tbl), file.path(DATA, "socio", basename(ACS_URL(tbl))), 1e6)
+    x <- readLines(f); hdr <- strsplit(x[1], "|", fixed = TRUE)[[1]]
+    x <- x[startsWith(x, "1500000US48")]
+    if (!length(x)) stop("ACS table ", tbl, ": no block-group rows (GEO_ID 1500000US48...) found in ", f, call. = FALSE)
+    m <- do.call(rbind, strsplit(x, "|", fixed = TRUE)); colnames(m) <- hdr
+    m <- m[sub("^1500000US", "", m[, "GEO_ID"]) %in% geoids, , drop = FALSE]
+    d <- as.data.frame(m, stringsAsFactors = FALSE); d$GEOID <- sub("^1500000US", "", d$GEO_ID)
+    for (k in grep("_E[0-9]+$", names(d), value = TRUE)) d[[k]] <- suppressWarnings(as.numeric(d[[k]]))
+    d
+  }
+  fetch_acs <- function(geoids) {
+    p <- acs_table("b01003", geoids); r <- acs_table("b03002", geoids); i <- acs_table("b19013", geoids); t <- acs_table("b25003", geoids)
+    a <- data.frame(GEOID = geoids)
+    a$pop <- p$B01003_E001[match(geoids, p$GEOID)]
+    rr <- r[match(geoids, r$GEOID), ]
+    a$white <- rr$B03002_E003; a$black <- rr$B03002_E004; a$asian <- rr$B03002_E006; a$hispanic <- rr$B03002_E012
+    a$other <- pmax(rr$B03002_E001 - a$white - a$black - a$asian - a$hispanic, 0)
+    a$income <- i$B19013_E001[match(geoids, i$GEOID)]; a$income[a$income < 0] <- NA     # suppressed values are negative
+    tt <- t[match(geoids, t$GEOID), ]; a$hh <- tt$B25003_E001; a$renter_pct <- tt$B25003_E003 / pmax(tt$B25003_E001, 1) * 100
+    miss <- sum(is.na(a$pop)); if (miss) warning(miss, " block groups have no ACS population row")
+    a
+  }
+  fetch_svi <- function() {
+    f <- fetch_file(SVI_URL, file.path(DATA, "socio", sprintf("svi_%d_texas.csv", SOCIO_YEAR)), 1e5)
+    s <- read.csv(f, colClasses = c(FIPS = "character"))
+    need <- c("FIPS", "RPL_THEMES", "RPL_THEME1", "RPL_THEME2", "RPL_THEME3", "RPL_THEME4")
+    if (!all(need %in% names(s))) stop("SVI file columns have changed; missing: ", paste(setdiff(need, names(s)), collapse = ", "), call. = FALSE)
+    s <- s[, need]; for (k in need[-1]) s[[k]][s[[k]] < 0] <- NA                       # -999 = no estimate
+    s
+  }
+  # NFIP claims for the counties in the study area, cached per county. Returns block-group GEOIDs.
+  fetch_nfip <- function(counties, page = 10000) {
+    do.call(rbind, lapply(counties, function(cc) {
+      f <- file.path(DATA, "socio", sprintf("nfip_claims_%s.csv", cc))
+      if (file.exists(f)) return(read.csv(f, colClasses = c(censusGeoid = "character")))
+      cat("NFIP claims, county", cc, "...\n"); out <- list(); skip <- 0
+      repeat {
+        txt <- content(http_get(NFIP_URL, list(`$filter` = sprintf("countyCode eq '%s'", cc), `$top` = page, `$skip` = skip,
+                                               `$select` = "censusGeoid,yearOfLoss,amountPaidOnBuildingClaim,amountPaidOnContentsClaim,amountPaidOnIncreasedCostOfComplianceClaim,occupancyType",
+                                               `$format` = "json")), "text", encoding = "UTF-8")
+        j <- tryCatch(fromJSON(txt), error = function(e) stop("OpenFEMA reply is not JSON. First 300 characters:\n", substr(txt, 1, 300), call. = FALSE))
+        x <- j$NfipClaims; if (is.null(x) || !NROW(x)) break
+        out[[length(out) + 1]] <- x; skip <- skip + page; if (NROW(x) < page) break
+      }
+      d <- do.call(rbind, out); if (is.null(d)) d <- data.frame(censusGeoid = character(), yearOfLoss = integer())
+      paid <- c("amountPaidOnBuildingClaim", "amountPaidOnContentsClaim", "amountPaidOnIncreasedCostOfComplianceClaim")
+      for (k in paid) { if (is.null(d[[k]])) d[[k]] <- 0; d[[k]][is.na(d[[k]])] <- 0 }
+      d$paid <- rowSums(d[, paid, drop = FALSE]); d <- d[, c("censusGeoid", "yearOfLoss", "paid")]
+      write.csv(d, f, row.names = FALSE); d
+    }))
+  }
+  fetch_hcfcd_lots <- function() {
+    f <- file.path(DATA, "socio", "hcfcd_lots.gpkg")
+    if (file.exists(f)) return(st_read(f, quiet = TRUE))
+    l <- arcgis_geojson(HCAD_URL, HCAD_LOTS_WHERE, "HCAD_NUM,owner_name_1,legal_dscr_1,land_use,new_owner_date,land_sqft")
+    l <- st_make_valid(l); l$year <- as.integer(format(as.POSIXct(as.numeric(l$new_owner_date) / 1000, origin = "1970-01-01", tz = "UTC"), "%Y"))
+    st_write(l, f, quiet = TRUE); l
+  }
+}
+```
+
+```{r socio-inputs}
+# ----------------------------------------------------- socioeconomic inputs on the model grid
+synthetic_socio <- function(inp, n = sqrt(length(inp$zones)), block = 20, seed = 5) {
+  set.seed(seed); nb <- n %/% block
+  rr <- (seq_len(n * n) - 1L) %% n; cc <- (seq_len(n * n) - 1L) %/% n
+  bg_px <- as.integer(pmin(rr %/% block, nb - 1L) + nb * pmin(cc %/% block, nb - 1L) + 1L); B <- nb * nb
+  dev <- tabulate(bg_px[inp$lulc21 %in% DEVELOPED], B) / tabulate(bg_px, B)
+  pop <- rpois(B, 300 + 2500 * dev); mix <- matrix(rgamma(B * 5, 1), B); mix <- mix / rowSums(mix)
+  a <- data.frame(GEOID = sprintf("SYN%04d", seq_len(B)), pop = pop, hh = round(pop / 2.8),
+                  income = round(rlnorm(B, log(65000), 0.5)), svi = runif(B), frac_in = 1)
+  for (k in seq_along(RACE_COLS)) a[[RACE_COLS[[k]]]] <- round(pop * mix[, k])
+  a$claims_n <- rpois(B, 2 + 20 * dev)
+  list(bg_px = bg_px, B = B, attrs = a, lot_px = sample(which(inp$zones >= 1), 300))
+}
+
+if (run_socio) {
+  if (real) {
+    bg <- fetch_blockgroups(gdf)
+    bgv <- st_transform(bg, crs(grid)); bgv$bid <- seq_len(nrow(bgv))
+    bg_all <- as.integer(values(rasterize(vect(bgv), grid, field = "bid", background = 0), mat = FALSE)); bg_all[is.na(bg_all)] <- 0L
+    B <- nrow(bg); bg_px <- bg_all; bg_px[zones < 1] <- 0L
+    attrs <- fetch_acs(bg$GEOID)
+    attrs$frac_in <- tabulate(bg_px[bg_px > 0], B) / pmax(tabulate(bg_all[bg_all > 0], B), 1)
+    svi <- fetch_svi(); attrs$svi <- svi$RPL_THEMES[match(substr(attrs$GEOID, 1, 11), svi$FIPS)]
+    for (k in 1:4) attrs[[paste0("svi_theme", k)]] <- svi[[paste0("RPL_THEME", k)]][match(substr(attrs$GEOID, 1, 11), svi$FIPS)]
+    counties <- sort(unique(substr(bg$GEOID[attrs$frac_in > 0], 1, 5)))
+    claims <- fetch_nfip(counties)
+    claims_match_pct <- mean(claims$censusGeoid %in% bg$GEOID) * 100
+    cat(sprintf("NFIP claims in %d counties: %s; %.1f%% match a 2020 block group\n", length(counties),
+                format(nrow(claims), big.mark = ","), claims_match_pct))
+    attrs$claims_n <- tabulate(match(claims$censusGeoid, bg$GEOID), B)
+    attrs$claims_paid <- as.numeric(tapply(claims$paid, factor(match(claims$censusGeoid, bg$GEOID), levels = seq_len(B)), sum))
+    attrs$claims_paid[is.na(attrs$claims_paid)] <- 0
+    lots <- fetch_hcfcd_lots()
+    xy <- st_coordinates(st_point_on_surface(st_transform(lots, crs(grid))))
+    lot_px <- cellFromXY(grid, xy)
+    lot_year <- lots$year
+  } else {
+    syn <- synthetic_socio(inp); bg_px <- syn$bg_px; B <- syn$B; attrs <- syn$attrs; lot_px <- syn$lot_px
+    lot_year <- sample(1990:2024, length(lot_px), TRUE); claims_match_pct <- NA
+  }
+  cat(sprintf("%d block groups, %s residents in the study area\n", sum(attrs$frac_in > 0),
+              format(round(sum(attrs$pop * attrs$frac_in, na.rm = TRUE)), big.mark = ",")))
+}
+```
+
+```{r socio-run}
+if (run_socio) {
+  sbg <- a_socio_bg(bg_px, B, lulc, scen$WRS_full, soil, zones, storms, cn, inp$pixel_area, as.integer(params$wet_cn_anchor))
+  sd <- socio_join(sbg$df, attrs, scn_df, zone_names, inp$group, if (exists("grp")) grp else NULL)
+  sben <- a_socio_benefit(sd)
+  starg <- a_socio_targeting(sd, sbg$xt, zone_names, orbr, storm_focus)
+  sexp <- a_socio_exposure(sd)
+  sbuy <- a_socio_buyouts(lot_px, inp$lulc21, inp$wetpot, convertible(lulc, inp$wetpot), zones, bg_px, sd, zone_names, orbr, storm_focus)
+}
+```
+
+## Who benefits
+
+```{r socio-benefit, fig.height = 4.4}
+if (run_socio) {
+  g <- sben$groups[sben$groups$storm == storm_focus, ]
+  knitr::kable(g[, -1], digits = 2, row.names = FALSE, format.args = list(big.mark = ","),
+               caption = sprintf("Population-weighted retention gain (pp) and avoided runoff per resident (m3), %s storm. BR_pp = local; BR_shared = analysis unit; BR_pp_grass = local if wetlands act like grassland.", storm_focus))
+  sq <- g[grepl("^SVI", g$dimension), ]
+  cols <- intersect(c("BR_pp", "BR_shared", "BR_watershed", "BR_pp_grass"), names(sq))
+  par(mar = c(4, 4.2, 2.5, 1))
+  barplot(t(as.matrix(sq[, cols])), beside = TRUE, names.arg = sq$level, col = c("#1d2bd8", "#7d86e8", "#b9bef2", "#d4a23a")[seq_along(cols)],
+          border = NA, xlab = "SVI quintile (1 = least, 5 = most vulnerable)", ylab = "retention gain (pp)",
+          main = sprintf("Who benefits, %s", storm_focus), legend.text = cols, args.legend = list(bty = "n", cex = 0.8, x = "topright"))
+  cc <- sben$conc[sben$conc$storm == storm_focus, ]
+  knitr::kable(cc[, -1], digits = 3, row.names = FALSE,
+               caption = "Concentration index (population-weighted; bootstrap 5-95% over block groups). Positive: benefit concentrated among the more disadvantaged.")
+}
+```
+
+## Targeting: OR-BR classes and vulnerability
+
+```{r socio-targeting, fig.height = 5}
+if (run_socio) {
+  knitr::kable(head(starg, top_n), digits = c(0, 0, 3, 1, 0, 1, 1, 1, 0, 0, 3, 0, 0), row.names = FALSE, format.args = list(big.mark = ","),
+               caption = sprintf("Analysis units by BR (%s): residents, population-weighted SVI, share of residents in tracts with SVI >= 0.75, NFIP claims. double_priority = HH class and above-median SVI.", storm_focus))
+  par(mar = c(4.2, 4.2, 2, 1))
+  pc <- c(HH = "#1d2bd8", HL = "#7d86e8", LH = "#d4a23a", LL = "#9aa0a6")
+  plot(starg$svi_mean, starg$BR_pp, pch = 19, col = pc[starg$class_median], cex = 0.6 + 2.2 * sqrt(starg$population / max(starg$population)),
+       xlab = "population-weighted SVI (Texas ranking)", ylab = sprintf("BR (pp), %s", storm_focus), main = "Hydrologic priority vs vulnerability")
+  abline(v = median(starg$svi_mean[starg$population > 0], na.rm = TRUE), lty = 3, col = "grey50")
+  legend("topleft", names(pc), col = pc, pch = 19, bty = "n", cex = 0.8, title = "OR-BR class")
+}
+```
+
+## Flood exposure context and overlap
+
+```{r socio-exposure}
+if (run_socio) {
+  if (real) cat(sprintf("NFIP claims matched to a 2020 block group: %.1f%% (claims geocoded to older block groups or not geocoded are dropped)\n", claims_match_pct))
+  knitr::kable(sexp, digits = 2, row.names = FALSE, format.args = list(big.mark = ","),
+               caption = "Overlap of large local gain (top quartile of block groups) with high vulnerability (SVI >= 0.75) and with past NFIP claims.")
+}
+```
+
+## Buyout linkage
+
+```{r socio-buyouts}
+if (run_socio) {
+  cat(sprintf("%d buyout-proxy lots inside the study area (%d outside or unlocated). %.1f%% sit on wetland-potential classes 5-9; %.1f%% are converted in the WRS.\n",
+              sbuy$n_lots, sbuy$n_outside, sbuy$share_wetpot_5to9_pct, sbuy$share_convertible_pct))
+  knitr::kable(sbuy$cover[order(-sbuy$cover$Freq), ], digits = 1, row.names = FALSE, col.names = c("C-CAP 2021 group", "lots", "share %"),
+               caption = "Land cover on buyout-proxy lots today (C-CAP 2021). The wetland-uncertainty bound assumes restored land may behave like grassland.")
+  knitr::kable(sbuy$by_class, row.names = FALSE, col.names = c("OR-BR class (median)", "lots"))
+  knitr::kable(sbuy$by_svi, digits = 1, row.names = FALSE, format.args = list(big.mark = ","))
+}
+```
+
+# 11. Write outputs
 
 ```{r write-outputs}
 # Synthetic runs write to a separate, clearly named folder so they can never be mistaken for real results
@@ -1511,6 +1902,13 @@ if (exists("lc_tr")) {
 }
 w(oat, "04_sensitivity_oat.csv"); w(mc$df, "05_monte_carlo.csv"); saveRDS(mc$draws, file.path(outdir, "05_monte_carlo_draws.rds"))
 if (exists("grp")) w(grp, "10_groups.csv"); if (exists("pfds_sp") && !is.null(pfds_sp)) w(pfds_sp, "11_pfds_spatial.csv")
+if (run_socio) {
+  w(sd, "14_socio_blockgroups.csv"); w(sben$groups, "14_socio_benefit_groups.csv"); w(sben$conc, "14_socio_concentration.csv")
+  w(starg, "14_socio_targeting_units.csv"); w(sexp, "14_socio_exposure.csv")
+  for (k in c("cover", "wetpot", "by_class", "by_svi")) w(sbuy[[k]], sprintf("14_socio_buyouts_%s.csv", k))
+  jsonlite::write_json(sbuy[c("n_lots", "n_outside", "share_convertible_pct", "share_wetpot_5to9_pct")],
+                       file.path(outdir, "14_socio_buyouts_summary.json"), auto_unbox = TRUE, pretty = TRUE)
+}
 w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")
 jsonlite::write_json(summ, file.path(outdir, "08_summary.json"), auto_unbox = TRUE, pretty = TRUE)
 list.files(outdir)

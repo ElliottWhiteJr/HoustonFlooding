@@ -50,12 +50,15 @@ The model and analyses use base R only. Peak memory at county scale is about 1.5
 | `wet_cn_anchor` | `8` | C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous, as left behind by many flood buyouts) |
 | `huc12_codes` | `""` | `paper15`: CSV `paper_name,huc12` to select subwatersheds by code |
 | `hcfcd_file`, `wetpot_file` | `""` | local files if the county GIS or NOAA downloads fail |
+| `socio` | `false` | real mode: add the community-scale analysis (block-group retention gain linked to CDC SVI, ACS, NFIP claims and HCFCD buyout lots) |
 
 ## Data sources (downloaded and cached under `analysis/data/`)
 
 USGS Watershed Boundary Dataset (HUC12); Harris County Flood Control District watershed layer (Harris
 County GIS); NOAA C-CAP 30 m regional land cover (1996, 2021) and wetland potential layer; USDA-NRCS
-SSURGO hydrologic soil groups via Soil Data Access; NOAA Atlas 14 precipitation frequency (PFDS).
+SSURGO hydrologic soil groups via Soil Data Access; NOAA Atlas 14 precipitation frequency (PFDS). With `socio=true`: Census TIGER 2022 block groups and ACS
+2018-2022 summary-file tables (B01003, B03002, B19013, B25003), CDC/ATSDR SVI 2022 (Texas ranking), FEMA
+OpenFEMA NFIP claims, and HCAD parcels owned by the Harris County Flood Control District (lots as a buyout proxy).
 The first real run downloads several hundred MB and queries SSURGO tile by tile, so it is slow; later
 runs use the cache. The exact file versions used are recorded in each report's provenance section.
 
@@ -63,7 +66,7 @@ runs use the cache. The exact file versions used are recorded in each report's p
 
 `analysis/results/` (real runs) or `analysis/results_SYNTHETIC_selftest/` (self-test): CSV tables for
 scenarios, transition decomposition, 1996–2021 hindcast, sensitivity, Monte Carlo, OR–BR robustness,
-response curve, watershed-level results and criteria, per-zone PFDS depths (`pfds_zonal`), land-cover transitions across all C-CAP releases with an alluvial diagram (PNG and SVG), plus `08_summary.json` and `00_RUN_INFO.json`
+response curve, watershed-level results and criteria, per-zone PFDS depths (`pfds_zonal`), land-cover transitions across all C-CAP releases with an alluvial diagram (PNG and SVG), community-scale tables `14_socio_*` (`socio=true`), plus `08_summary.json` and `00_RUN_INFO.json`
 (records mode, study and zone names, so synthetic output cannot be mistaken for real results).
 
 ## Testing
