@@ -113,6 +113,9 @@ Real-run progress on the author's machine, study = hcfcd:
   between storms; 11 HH watersheds (4 above-median SVI); BR with wetlands as grassland 4.9 -> 0.5 pp (100-yr);
   concentration indices now negative (local -0.07 by SVI, -0.10 by income; watershed -0.12). Manuscript-style figures
   (tools/manuscript_figures) are built from this run; the full-WRS set is kept locally in analysis/manuscript_figures_fullWRS.
+- 2026-12-08: wetland CN range (`a_wet_range()`, 19_wetland_cn_range.csv; f = 0/0.25/0.5/1 toward the grassland anchor).
+  Undeveloped-only run, 1-h 100-yr runoff cut 9.2/9.2/8.7/0.9%; 24-h 100-yr 11.2/10.0/6.1/0.3%; classes unchanged up to
+  f = 0.5, 19/19/17 of 23 kept at f = 1 (1-h storms). Manuscript Table 6, Table 4 grassland-like column, Fig 7 range bars.
 - Summary pages for co-authors are built by `tools/summary_pages/` (see its README); output in
   `analysis/summary_pages/` (gitignored). Their narrative text reflects results as of 2026-12-08.
 

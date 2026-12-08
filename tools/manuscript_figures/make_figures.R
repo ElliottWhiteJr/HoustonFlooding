@@ -235,7 +235,8 @@ scatter_fit <- function(xvar, xlab, main, labels_n = 3, d = orbr, xget = functio
   grid(col = "grey90", lty = 2)
   for (st in rev(ST)) { s <- d[d$storm == st, ]; x <- xget(s); m <- lm(s$BR_pp ~ x); r2[st] <- summary(m)$r.squared
     xx <- range(x); lines(xx, predict(m, data.frame(x = xx)), col = SCOL[st], lty = 2)
-    if (bars && !is.null(wr)) segments(x, wget(st, 1, zone = s$zone), x, s$BR_pp, col = adjustcolor(SCOL[st], 0.45), lwd = 2.2)
+    if (bars && !is.null(wr)) { dx <- (match(st, ST) - 2) * 0.006 * diff(par("usr")[1:2])   # side by side per storm
+      segments(x + dx, wget(st, 1, zone = s$zone), x + dx, s$BR_pp, col = adjustcolor(SCOL[st], 0.5), lwd = 1.6) }
     points(x, s$BR_pp, pch = 19, col = SCOL[st], cex = 0.9) }
   r2
 }
