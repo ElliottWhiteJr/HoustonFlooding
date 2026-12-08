@@ -322,14 +322,18 @@ wetland_share <- function(lulc, zones, soil, Z, base = "valid") {
 ```{r metric-fns}
 # =================================================================== core metrics
 metrics <- function(cb, cw, cn, P, ...) {
-  rb <- as.numeric(zone_retention(cb, cn, P, ...)); rw <- as.numeric(zone_retention(cw, cn, P, ...))
-  metrics_from(rb, rw, P * (1 - rb), P * (1 - rw))
+  zb <- zone_retention(cb, cn, P, ...); zw <- zone_retention(cw, cn, P, ...)
+  rb <- as.numeric(zb); rw <- as.numeric(zw)
+  metrics_from(rb, rw, P * (1 - rb), P * (1 - rw), attr(zb, "n"), attr(zw, "n"))
 }
 
-metrics_from <- function(rb, rw, qb, qw) {
+# Runoff is reported as depth (mm, pixel mean) and volume (million m3 = depth x land area). The equivalent 1-ft
+# area metric of the original manuscript is retired: it is depth / 304.8 mm (see below).
+metrics_from <- function(rb, rw, qb, qw, nb = NA_real_, nw = nb) {
+  vol <- function(q, n) q / 1000 * as.numeric(n) * PIXEL_AREA / 1e6
   data.frame(R_bau = rb, R_wrs = rw, BR_pp = (rw - rb) * 100, Q_bau_mm = qb, Q_wrs_mm = qw,
              runoff_cut_pct = (qb - qw) / pmax(qb, 1e-12) * 100,
-             eq1ft_bau_pct = qb / EQ_DEN * 100, eq1ft_wrs_pct = qw / EQ_DEN * 100)
+             V_bau_Mm3 = vol(qb, nb), V_wrs_Mm3 = vol(qw, nw), V_avoided_Mm3 = vol(qb, nb) - vol(qw, nw))
 }
 
 pool_zones <- function(cnt) array(apply(cnt, c(2, 3), sum), dim = c(1, dim(cnt)[2], dim(cnt)[3]))
@@ -347,7 +351,8 @@ pooled_metrics <- function(cb, cw, cn, P, gid, G, ...) {
   wb <- attr(rb, "n"); ww <- attr(rw, "n")
   wm <- function(x, w) as.numeric(tapply(x * w, factor(gid, levels = seq_len(G)), sum) /
                                     pmax(tapply(w, factor(gid, levels = seq_len(G)), sum), 1))
-  metrics_from(wm(rb, wb), wm(rw, ww), wm(P * (1 - rb), wb), wm(P * (1 - rw), ww))
+  sm <- function(w) as.numeric(tapply(w, factor(gid, levels = seq_len(G)), sum))
+  metrics_from(wm(rb, wb), wm(rw, ww), wm(P * (1 - rb), wb), wm(P * (1 - rw), ww), sm(wb), sm(ww))
 }
 
 spearman <- function(a, b) if (length(a) > 2) suppressWarnings(cor(rank(a), rank(b))) else NA_real_
@@ -357,9 +362,11 @@ spearman <- function(a, b) if (length(a) > 2) suppressWarnings(cor(rank(a), rank
 
 BAU and WRS are deterministic model outputs on the same pixels, and pixels are spatially autocorrelated. A significance test of "WRS differs from BAU" therefore has no inferential meaning: any change in inputs changes outputs. This analysis reports **effect sizes with parameter uncertainty** (sections 7 and 8) instead of pixel-level p-values.
 
-## Equivalent 1-ft area is a rescaling of runoff depth
+## Equivalent 1-ft area is a rescaling of runoff depth (retired)
 
-The metric divides runoff depth by 0.3048 m. Its percentage reduction is therefore identical to the percentage reduction in runoff depth. Using only the retention means reported in the manuscript:
+The original manuscript's "equivalent 1-ft flooded area" is retired in this analysis: outputs report runoff depth (mm)
+and runoff volume (million m3) instead, and the manuscript figures map the runoff cut and the avoided volume. The chunk
+below is kept to document why. The metric divides runoff depth by 0.3048 m. Its percentage reduction is therefore identical to the percentage reduction in runoff depth. Using only the retention means reported in the manuscript:
 
 ```{r equiv-1ft}
 pr <- do.call(rbind, lapply(names(PAPER$mean_retention), function(s) {
