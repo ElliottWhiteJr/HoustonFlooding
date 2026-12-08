@@ -1737,7 +1737,7 @@ if (real && run_socio) {
       if (file.exists(f)) return(read.csv(f, colClasses = c(censusGeoid = "character")))
       cat("NFIP claims, county", cc, "...\n"); out <- list(); skip <- 0
       repeat {
-        q <- list(`$filter` = sprintf("countyCode eq '%s'", cc), `$top` = page, `$skip` = skip, `$orderby` = "id",
+        q <- list(`$filter` = sprintf("countyCode eq '%s'", cc), `$top` = format(page, scientific = FALSE), `$skip` = format(skip, scientific = FALSE), `$orderby` = "id",
                   `$select` = "censusGeoid,yearOfLoss,amountPaidOnBuildingClaim,amountPaidOnContentsClaim,amountPaidOnIncreasedCostOfComplianceClaim,occupancyType",
                   `$format` = "json")
         for (k in 1:6) {                       # OpenFEMA returns occasional transient 400/5xx replies
