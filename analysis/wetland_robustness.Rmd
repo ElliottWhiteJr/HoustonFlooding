@@ -1737,9 +1737,18 @@ if (real && run_socio) {
       if (file.exists(f)) return(read.csv(f, colClasses = c(censusGeoid = "character")))
       cat("NFIP claims, county", cc, "...\n"); out <- list(); skip <- 0
       repeat {
-        txt <- content(http_get(NFIP_URL, list(`$filter` = sprintf("countyCode eq '%s'", cc), `$top` = page, `$skip` = skip,
-                                               `$select` = "censusGeoid,yearOfLoss,amountPaidOnBuildingClaim,amountPaidOnContentsClaim,amountPaidOnIncreasedCostOfComplianceClaim,occupancyType",
-                                               `$format` = "json")), "text", encoding = "UTF-8")
+        q <- list(`$filter` = sprintf("countyCode eq '%s'", cc), `$top` = page, `$skip` = skip, `$orderby` = "id",
+                  `$select` = "censusGeoid,yearOfLoss,amountPaidOnBuildingClaim,amountPaidOnContentsClaim,amountPaidOnIncreasedCostOfComplianceClaim,occupancyType",
+                  `$format` = "json")
+        for (k in 1:6) {                       # OpenFEMA returns occasional transient 400/5xx replies
+          r <- tryCatch(GET(NFIP_URL, UA, query = q, timeout(300)), error = function(e) e)
+          if (!inherits(r, "error") && status_code(r) < 400) break
+          if (k == 6) stop(sprintf("OpenFEMA NfipClaims, county %s, skip %d: %s", cc, skip,
+                                   if (inherits(r, "error")) conditionMessage(r) else
+                                     paste("HTTP", status_code(r), substr(content(r, "text", encoding = "UTF-8"), 1, 300))), call. = FALSE)
+          Sys.sleep(5 * 2^k)
+        }
+        txt <- content(r, "text", encoding = "UTF-8")
         j <- tryCatch(fromJSON(txt), error = function(e) stop("OpenFEMA reply is not JSON. First 300 characters:\n", substr(txt, 1, 300), call. = FALSE))
         x <- j$NfipClaims; if (is.null(x) || !NROW(x)) break
         out[[length(out) + 1]] <- x; skip <- skip + page; if (NROW(x) < page) break
