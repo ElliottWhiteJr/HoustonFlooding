@@ -247,9 +247,9 @@ scatter_fit <- function(xvar, xlab, main, labels_n = 3, d = orbr, xget = functio
     points(x, s$BR_pp, pch = 19, col = SCOL[st], cex = 0.9) }
   r2
 }
-figs$f7 <- list(file = PNG("fig07_BR_vs_OR", 7.5, 4.8, {
-  layout(matrix(1:2, 2), heights = c(6, 0.8)); par(mar = c(3.4, 3.6, 2, 1), mgp = c(2.2, 0.6, 0))
-  r2 <- scatter_fit("OR_pp", "Opportunity for Restoration (% potential - % existing)", "Benefit of Restoration vs Opportunity for Restoration", bars = TRUE)
+figs$f7 <- list(file = PNG("fig07_BR_vs_OR", 7.5, 4.4, {
+  layout(rbind(1:2, 3), heights = c(6, 0.8)); par(mar = c(3.4, 3.6, 2, 0.8), mgp = c(2.2, 0.6, 0))
+  r2 <- scatter_fit("OR_pp", "Opportunity for Restoration (pp)", "a. Benefit vs opportunity", bars = TRUE)
   s <- orbr[orbr$storm == "1h_500yr", ]; top <- head(s[order(-s$OR_pp), ], 3)
   for (i in seq_len(nrow(top))) { z <- top$zone[i]; y <- orbr$BR_pp[orbr$zone == z & orbr$storm %in% ST]; x <- top$OR_pp[i]
     u <- par("usr"); xr <- u[2] - u[1]; yr <- u[4] - u[3]   # ellipse and label sizes follow the axes
@@ -259,24 +259,48 @@ figs$f7 <- list(file = PNG("fig07_BR_vs_OR", 7.5, 4.8, {
     up <- cy + ry + 0.035 * yr; dn <- cy - ry - 0.035 * yr
     ly <- if (i == 3 || up > u[4] - 0.02 * yr) dn else up; if (ly < u[3] + 0.02 * yr) ly <- up
     text(lx, ly, short(z), col = col, cex = 0.75, xpd = NA) }
+  # b. efficiency at the 100-year storm: retention gained per percentage point of wetland added, median thresholds
+  s <- orbr[orbr$storm == ST[2], ]; mo <- median(s$OR_pp); me <- median(s$BR_per_OR)
+  plot(NA, xlim = c(0, max(s$OR_pp) * 1.05), ylim = c(min(s$BR_per_OR) * 0.85, max(s$BR_per_OR) * 1.08), xlab = "Opportunity for Restoration (pp)",
+       ylab = "Efficiency, BR / OR (pp per pp of wetland)", main = sprintf("b. Benefit per unit of opportunity (%s)", SL[ST[2]]), cex.main = 1, font.main = 1)
+  grid(col = "grey90", lty = 2); abline(v = mo, h = me, col = "grey40", lty = 3)
+  points(s$OR_pp, s$BR_per_OR, pch = 21, bg = PRI[s$class_efficiency], col = "grey20", cex = 1.3)
+  u <- par("usr"); text(u[2], me, "median", adj = c(1, -0.4), cex = 0.6, col = "grey35"); text(mo, u[4], " median", adj = c(0, 1.4), cex = 0.6, col = "grey35")
+  hh <- s[s$class_efficiency == "HH", ]
+  place_labels(hh$OR_pp, hh$BR_per_OR, short(hh$zone), s$OR_pp, s$BR_per_OR, cex = 0.65)
+  legend("bottomleft", sub("BR$", "efficiency", PRI_LAB[names(PRI)]), pt.bg = PRI, pch = 21, col = "grey20", pt.cex = 1.2, bty = "n", cex = 0.62, y.intersp = 1.1)
   par(mar = c(0, 0, 0, 0)); plot.new()
   legend("center", sprintf("%s rainfall   R² = %.4f", SL[rev(ST)], r2[rev(ST)]), col = SCOL[rev(ST)], pch = 19, bty = "n", horiz = TRUE, cex = 0.8)
 }))
-figs$f7$caption <- sprintf("Figure 7. Relationship between restoration opportunity and modeled restoration benefit across the %d HCFCD watersheds for the 1-, 100- and 500-year design storms. Dashed lines show linear regressions (R² = %.3f, %.3f and %.3f). Ellipses mark the three watersheds with the highest restoration opportunity. No watershed is more than 20%% open water, so none is excluded. Because BR grows with the area converted, a strong positive relationship is expected by construction.", nZ, r2[1], r2[2], r2[3])
+figs$f7$caption <- sprintf("Figure 7. Relationship between restoration opportunity and modeled restoration benefit across the %d HCFCD watersheds for the 1-, 100- and 500-year design storms. Dashed lines show linear regressions (R² = %.3f, %.3f and %.3f). Ellipses mark the three watersheds with the highest restoration opportunity. No watershed is more than 20%% open water, so none is excluded. Because BR grows with the area converted, a strong positive relationship is expected by construction.", nZ, r2[ST[1]], r2[ST[2]], r2[ST[3]])
+eff2 <- orbr[orbr$storm == ST[2], ]; hhE <- eff2$zone[eff2$class_efficiency == "HH"]
+figs$f7$caption <- sub("^Figure 7\\. ", "Figure 7. (a) ", figs$f7$caption)
+figs$f7$caption <- paste0(figs$f7$caption, sprintf(" (b) Efficiency, BR per percentage point of wetland added, removes that construction effect: shown for the 100-year storm, it ranges from %s to %s across watersheds. Dotted lines mark the medians; colours give the class with efficiency in place of BR, and labelled watersheds are high on both (%d, against %d with BR itself; Table 9).",
+  sprintf("%.2f", min(eff2$BR_per_OR)), sprintf("%.2f", max(eff2$BR_per_OR)), length(hhE), sum(eff2$class_median == "HH")))
 
 # ------------------------------------------------------------------ Figure 8. priority maps
+p_own <- function(o) vapply(seq_len(nrow(o)), function(i) { k <- paste0("P_", o$class_median[i], "_mc"); if (k %in% names(o)) o[[k]][i] else NA_real_ }, 0)
+UNC_P <- 0.9
+uncertain_zones <- function(st) { o <- orbr[orbr$storm == st, ]; o$zone[(!is.na(p_own(o)) & p_own(o) < UNC_P) | o$LOO_changes > 0] }
 legend_cats <- function(cols, labs, title) { par(mar = c(0, 0, 0, 0)); plot.new(); text(0.5, 0.92, title, font = 2, cex = 0.85)
   legend("center", labs, fill = cols, border = "grey40", bty = "n", ncol = 2, cex = 0.8, inset = c(0, 0.05)) }
 figs$f8 <- list(file = PNG("fig08_priority_maps", 7.5, 3.6, {
   layout(rbind(1:3, 4), heights = c(4, 1.3)); par(oma = c(0, 0, 1.4, 0))
   for (st in ST) { par(mar = c(0.2, 0.2, 0.2, 0.2)); s <- orbr[orbr$storm == st, ]; cl <- s$class_median[match(zones$zone, s$zone)]
     map_frame(); plot(st_geometry(zv), col = PRI[cl], border = "grey35", lwd = 0.5, add = TRUE); plot(outline, add = TRUE, border = "grey20", lwd = 1); box(col = "grey40")
+    un <- uncertain_zones(st); if (length(un)) { pt <- st_coordinates(st_point_on_surface(st_geometry(zv)[match(un, zones$zone)]))
+      points(pt[, 1], pt[, 2], pch = 21, bg = "white", col = "black", cex = 1.1, lwd = 1.2) }
     mtext(SL[st], 3, line = 0.2, cex = 0.9); if (st == ST[1]) scalebar() }
   legend_cats(PRI, PRI_LAB[names(PRI)], "Restoration priority category")
+  legend("bottom", "Category uncertain (Table 9)", pch = 21, pt.bg = "white", col = "black", pt.cex = 1.1, bty = "n", cex = 0.8, inset = c(0, 0.02))
 }))
 nchg <- sum(sapply(zones$zone, function(z) length(unique(orbr$class_median[orbr$zone == z & orbr$storm %in% ST])) > 1))
-figs$f8$caption <- sprintf("Figure 8. Restoration-priority categories across the %d HCFCD watersheds for the 1-, 100- and 500-year design storms (median thresholds; median OR %s pp, median BR %s, %s and %s pp). %d watersheds change category between storms.",
-  nZ, fmt(median(orbr$OR_pp[orbr$storm == ST[1]])), fmt(median(orbr$BR_pp[orbr$storm == ST[1]])), fmt(median(orbr$BR_pp[orbr$storm == ST[2]])), fmt(median(orbr$BR_pp[orbr$storm == ST[3]])), nchg)
+figs$f8$caption <- sprintf("Figure 8. Restoration-priority categories across the %d HCFCD watersheds for the 1-, 100- and 500-year design storms (median thresholds; median OR %s pp, median BR %s, %s and %s pp). %s between storms.",
+  nZ, fmt(median(orbr$OR_pp[orbr$storm == ST[1]])), fmt(median(orbr$BR_pp[orbr$storm == ST[1]])), fmt(median(orbr$BR_pp[orbr$storm == ST[2]])), fmt(median(orbr$BR_pp[orbr$storm == ST[3]])), if (nchg == 0) "No watershed changes category" else if (nchg == 1) "One watershed changes category" else sprintf("%d watersheds change category", nchg))
+unc <- lapply(ST, uncertain_zones)
+figs$f8$caption <- paste0(figs$f8$caption, sprintf(" Open circles mark watersheds whose category is uncertain: Monte Carlo probability of keeping it below %s, or a change when any one other watershed is left out (%s; Table 9). All other watersheds keep their category in at least %s%% of Monte Carlo draws.",
+  UNC_P, paste(vapply(seq_along(ST), function(i) sprintf("%s: %s", SL[ST[i]], if (length(unc[[i]])) paste(short(unc[[i]]), collapse = ", ") else "none"), ""), collapse = "; "),
+  fmt(100 * min(unlist(lapply(ST, function(st) { o <- orbr[orbr$storm == st, ]; q <- p_own(o); q[!o$zone %in% uncertain_zones(st)] }))), 0)))
 
 # Table 6. headline numbers across the wetland curve-number range
 if (!is.null(wr)) {
@@ -292,7 +316,7 @@ if (!is.null(wr)) {
   cut1 <- function(st) wget(st, 1, "runoff_cut_pct"); cut0 <- function(st) wget(st, 0, "runoff_cut_pct")
   figs$f5$caption <- paste0(figs$f5$caption, sprintf(" If wetlands retain only as much as grassland, the regional runoff cut falls from %s%%, %s%% and %s%% to %s%%, %s%% and %s%% (Table 6).",
     fmt(cut0(ST[1])), fmt(cut0(ST[2])), fmt(cut0(ST[3])), fmt(cut1(ST[1])), fmt(cut1(ST[2])), fmt(cut1(ST[3]))))
-  figs$f7$caption <- paste0(figs$f7$caption, " Vertical bars run from each point down to its value if wetlands retain only as much as grassland (upper end of the wetland curve-number range).")
+  figs$f7$caption <- paste0(figs$f7$caption, " In (a), vertical bars run from each point down to its value if wetlands retain only as much as grassland (upper end of the wetland curve-number range).")
   keep1 <- sapply(ST, function(st) sum(as.logical(wget(st, 1, "class_same_as_table_cn", zn))))
   figs$f8$caption <- paste0(figs$f8$caption, sprintf(" If wetlands retain only as much as grassland, %d, %d and %d of %d watersheds keep their category.", keep1[1], keep1[2], keep1[3], length(zn)))
 }
@@ -353,6 +377,22 @@ if (!is.null(es) && !is.null(wi) && all(names(L8) %in% es$storm) && all(names(L8
   t8$`1-h 100-year`[c(9, 10, 11)] <- "-"
   tabs$t8 <- list(title = "Table 8. Short (1-h) and long-duration (24-h) design storms.", df = t8,
     note = sprintf("Rainfall depths are NOAA Atlas 14 values queried for each watershed. All storms use the same curve-number model, a single event with no routing, infiltration recovery or antecedent wetting between bursts, so the 24-h storms test whether the conclusions hold for long-duration rainfall; they do not represent a multi-day event such as Hurricane Harvey (2017). Monte Carlo ranges are one-sided, as in Table 7: wetland curve numbers can only rise toward grassland, and long storms are the most sensitive to that. Priority classes use median OR and BR thresholds; OR does not depend on the storm. Contrasts come from the watershed mixed model in Table 7 (Bonferroni 95%% intervals, Holm p over all %d storm pairs).", sum(grepl(" minus ", wi$term))))
+}
+
+# Table 9. priority-class probabilities per watershed (100-year storm)
+if (all(c("P_HH_mc", "LOO_changes", "P_HH_bootstrap") %in% names(orbr))) {
+  o <- orbr[orbr$storm == ST[2], ]; o$p_own <- p_own(o)
+  o <- o[order(match(o$class_median, c("HH", "HL", "LH", "LL")), -o$BR_pp), ]
+  keep_st <- vapply(o$zone, function(z) sum(orbr$class_median[orbr$zone == z & orbr$storm %in% ST] == o$class_median[o$zone == z]), 0)
+  t9 <- data.frame(Watershed = short(o$zone), `OR (pp)` = fmt(o$OR_pp), `BR (pp)` = fmt(o$BR_pp), `BR / OR` = sprintf("%.2f", o$BR_per_OR),
+    Class = o$class_median, `P(same class), Monte Carlo` = sprintf("%.2f", o$p_own), `P(HH), Monte Carlo` = sprintf("%.2f", o$P_HH_mc),
+    `P(HH), watershed bootstrap` = sprintf("%.2f", o$P_HH_bootstrap), `Leave-one-out: class kept (of %d)` = as.character(nZ - 1 - o$LOO_changes),
+    `Storms with same class (of 3)` = as.character(keep_st), `Class, tercile thresholds` = o$class_tercile, `Class, efficiency (BR / OR)` = o$class_efficiency, check.names = FALSE)
+  names(t9)[9] <- sprintf("Leave-one-out: class kept (of %d)", nZ - 1)
+  tabs$t9 <- list(title = sprintf("Table 9. Robustness of the restoration-priority category for each of the %d HCFCD watersheds (100-year storm).", nZ), df = t9,
+    bold = which(o$class_median == "HH"),
+    note = sprintf("Class uses median OR and BR thresholds. Monte Carlo: share of %s curve-number draws in which the watershed keeps its class or is HH (OR is fixed; BR and its median are recomputed in each draw). Watershed bootstrap: share of %s resamples of the %d watersheds in which the watershed is above both resampled medians. Leave-one-out: number of the %d single-watershed removals after which its class (recomputed medians) is unchanged. Tercile: high means the top third. Efficiency: BR / OR in place of BR, which removes the dependence of BR on the area converted.",
+      fmt(if (is.null(info$draws)) 1000 else info$draws, 0), fmt(1000, 0), nZ, nZ - 1))
 }
 
 # ================================================================== socioeconomic analogues
@@ -498,7 +538,7 @@ add_tab <- function(doc, t) { doc <- cap(doc, t$title); doc <- body_add_flextabl
 add_fig <- function(doc, f, w = 6.5) { d <- dim(png::readPNG(f$file, native = TRUE)); doc <- body_add_img(doc, f$file, width = w, height = w * d[1] / d[2]); doc <- cap(doc, f$caption); body_add_par(doc, "") }
 doc <- body_add_fpar(doc, fpar(ftext("Part 1. Runoff model", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t1); for (k in c("f2", "f3", "f4", "f5")) doc <- add_fig(doc, figs[[k]])
-doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]]); if (!is.null(tabs$t6)) doc <- add_tab(doc, tabs$t6); if (!is.null(tabs$t7)) doc <- add_tab(doc, tabs$t7); if (!is.null(tabs$t8)) doc <- add_tab(doc, tabs$t8)
+doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]]); if (!is.null(tabs$t6)) doc <- add_tab(doc, tabs$t6); if (!is.null(tabs$t7)) doc <- add_tab(doc, tabs$t7); if (!is.null(tabs$t8)) doc <- add_tab(doc, tabs$t8); if (!is.null(tabs$t9)) doc <- add_tab(doc, tabs$t9)
 doc <- body_add_break(doc)
 doc <- body_add_fpar(doc, fpar(ftext("Part 2. Community scale", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t3); doc <- add_tab(doc, tabs$t4); for (k in c("f9", "f10", "f11", "f12", "f13")) doc <- add_fig(doc, figs[[k]]); doc <- add_tab(doc, tabs$t5)
@@ -506,9 +546,9 @@ docx <- file.path(OUT, "wetland_hcfcd_tables_figures.docx"); print(doc, target =
 writeLines(vapply(figs, function(f) paste0(basename(f$file), "\t", f$caption), ""), file.path(OUT, "figure_captions.txt"))
 cat("wrote", docx, "and", length(figs), "figures,", length(tabs), "tables to", OUT, "\n")
 # Table titles, notes and bold rows, plus document order, for tools/manuscript_figures/build_html.py
-meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
+meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
 names(meta) <- sub("^t", "table", names(meta))
 jsonlite::write_json(list(tables = meta, order = list(
-  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6", if (!is.null(tabs$t7)) "table7", if (!is.null(tabs$t8)) "table8"),
+  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6", if (!is.null(tabs$t7)) "table7", if (!is.null(tabs$t8)) "table8", if (!is.null(tabs$t9)) "table9"),
   part2 = c("table3", "table4", "fig09", "fig10", "fig11", "fig12", "fig13", "table5"))),
   file.path(OUT, "tables_meta.json"), auto_unbox = TRUE, pretty = TRUE, null = "null")

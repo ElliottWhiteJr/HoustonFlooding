@@ -131,6 +131,11 @@ Real-run progress on the author's machine, study = hcfcd:
   1-h 100/500-yr with the 24-h 100/500-yr storms (per-watershed NOAA Atlas 14 depths 403-463 / 589-701 mm). Undeveloped run:
   runoff cut 11.2/11.5% at 24 h (Monte Carlo 5% bound 0.7/0.5%), BR rank rho with 1-h 100-yr 0.98/0.97, 23/21 of 23 keep
   their class, all 4 criteria pass; mean watershed BR +2.8/+3.4 pp vs 1-h 100-yr (Holm p < 0.001).
+- 2026-12-08: OR-BR class robustness in the manuscript set (figure script only; inputs already in 06_orbr_robustness.csv).
+  Table 9 = per-watershed Monte Carlo P(same class), P(HH) by Monte Carlo and by watershed bootstrap, leave-one-out kept,
+  tercile and efficiency classes (100-yr). Fig 8 circles watersheds with P(same class) < 0.9 or any leave-one-out change
+  (Carpenters Bayou, Spring Creek; plus Clear Creek at 1-yr). Fig 7b = BR/OR vs OR (100-yr): 0.29-0.64; only 4 watersheds
+  HH on efficiency (Cedar, Jackson, Spring Gully & Goose Creek, Barker). Fixed Fig 7 caption R2 order (was 500-yr first).
 - Summary pages for co-authors are built by `tools/summary_pages/` (see its README); output in
   `analysis/summary_pages/` (gitignored). Their narrative text reflects results as of 2026-12-08.
 
