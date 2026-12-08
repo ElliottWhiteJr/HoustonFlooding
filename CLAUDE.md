@@ -94,6 +94,18 @@ Real-run progress on the author's machine, study = hcfcd:
   classes already had CN = 1); OR falls by up to 0.8 pp (paper15), 1.5 pp (HUC12 county), 0.5 pp
   (watersheds). paper15 median OR 29.18 -> 29.01. In the HUC12 county run Jackson Bayou-San Jacinto River
   and Panther Branch-Spring Creek change median class (both sit at the median OR); no other class changes.
+- 2026-12-08: community-scale (socioeconomic) section added (`socio: true`; self-test always runs it).
+  Block groups (TIGER 2022) are rasterized onto the model grid, so retention gain and avoided runoff per
+  block group come from the pixels; linked to ACS 2018-2022 summary-file tables (the Census API now
+  requires a key), CDC SVI 2022 (Texas ranking), OpenFEMA NFIP claims v3 (2010 block-group IDs split to
+  2020 by land area via the Census relationship file; 98.1% located) and HCFCD-owned subdivision lots from
+  HCAD parcels as a buyout proxy (FEMA HMA buyouts are ZIP-level only; the FEMA NRI download is retired).
+  Run for hcfcd watershed pfds_zonal and hcfcd huc12; hydrology outputs unchanged. Watershed run, 1-h
+  100-yr: 5.74 M residents; local gain 14.6 pp in the most vulnerable SVI fifth vs 18.4 pp overall
+  (denser, less restorable land); concentration indices within 0.1 of zero; 6 of 10 HH watersheds have
+  above-median SVI; top-quartile-gain block groups hold 28% of households but 18% of NFIP claims; buyout
+  lots 14x more frequent per household in the most vs least vulnerable fifth, and C-CAP 2021 maps 71% of
+  them as developed (30 m pixels), so the buyout-to-grass bound cannot be checked from land cover.
 
 ## Decisions by the authors (2026-12-07)
 - `restored_class`: any wetland class 13-18 is acceptable; all have CN = 1 in the table, so 15 is kept.
