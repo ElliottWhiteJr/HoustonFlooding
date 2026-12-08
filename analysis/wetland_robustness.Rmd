@@ -1763,7 +1763,8 @@ if (real && run_socio) {
   fetch_hcfcd_lots <- function() {
     f <- file.path(DATA, "socio", "hcfcd_lots.gpkg")
     if (file.exists(f)) return(st_read(f, quiet = TRUE))
-    l <- arcgis_geojson(HCAD_URL, HCAD_LOTS_WHERE, "HCAD_NUM,owner_name_1,legal_dscr_1,land_use,new_owner_date,land_sqft")
+    # batch = 150: the HCAD server answers 404 when a 500-ID query string is too long
+    l <- arcgis_geojson(HCAD_URL, HCAD_LOTS_WHERE, "HCAD_NUM,owner_name_1,legal_dscr_1,land_use,new_owner_date,land_sqft", batch = 150)
     l <- st_make_valid(l); l$year <- as.integer(format(as.POSIXct(as.numeric(l$new_owner_date) / 1000, origin = "1970-01-01", tz = "UTC"), "%Y"))
     st_write(l, f, quiet = TRUE); l
   }
