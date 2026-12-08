@@ -1089,18 +1089,54 @@ a_decomposition <- function(lulc_bau, lulc_wrs, soil, zones, cn, P, pixel_area) 
   g$developed <- g$source_code %in% DEVELOPED
   g[order(-g$avoided_m3), ]
 }
+
+# Curve number before and after conversion for every converted pixel, by source class and hydrologic soil group
+# (dual groups resolved to the drained group, as in the model). "after" is the restored-wetland CN from the table;
+# the f = 0.5 and f = 1 columns move it toward the anchor class (grassland) on the same soil, as in wetland_cn().
+a_cn_change <- function(lulc_bau, lulc_wrs, soil, zones, cn, pixel_area, anchor, scenario) {
+  ch <- lulc_bau != lulc_wrs & lulc_bau >= 0 & soil >= 1 & soil <= 7 & zones >= 1
+  src <- lulc_bau[ch]; hsg <- DRAINED[soil[ch]]; to <- lulc_wrs[ch]
+  after <- function(f) cn_pixel(to, soil[ch], wetland_cn(cn, f, anchor))
+  d <- data.frame(src = src, hsg = hsg, before = cn_pixel(src, soil[ch], cn), a0 = after(0), a5 = after(0.5), a1 = after(1))
+  key <- interaction(d$src, d$hsg, drop = TRUE)
+  agg <- function(k, lab_src, lab_hsg) {
+    sp <- split(d, k)
+    do.call(rbind, lapply(names(sp), function(n) { x <- sp[[n]]
+      data.frame(scenario = scenario, source_code = lab_src(x), soil_group = lab_hsg(x), n_pixels = nrow(x), area_km2 = nrow(x) * pixel_area / 1e6,
+                 cn_before = mean(x$before), cn_after = mean(x$a0), cn_after_f05 = mean(x$a5), cn_after_grassland = mean(x$a1)) })) }
+  hl <- c("A", "B", "C", "D")
+  by_cell <- agg(key, function(x) as.character(x$src[1]), function(x) hl[x$hsg[1]])
+  by_src  <- agg(factor(d$src), function(x) as.character(x$src[1]), function(x) "all")
+  by_hsg  <- agg(factor(d$hsg), function(x) "all", function(x) hl[x$hsg[1]])
+  tot     <- agg(factor(rep(1, nrow(d))), function(x) "all", function(x) "all")
+  out <- rbind(by_cell, by_src, by_hsg, tot)
+  out$share_of_converted_pct <- out$n_pixels / nrow(d) * 100
+  out$source_name <- ifelse(out$source_code == "all", "All converted pixels", CCAP_NAMES[out$source_code])
+  out$developed <- out$source_code %in% as.character(DEVELOPED)
+  rownames(out) <- NULL; out
+}
 ```
 
 ```{r decomposition}
 P_ref <- storms[[storm_focus]]
 dec_full <- a_decomposition(lulc, scen$WRS_full, soil, zones, cn, P_ref, inp$pixel_area)
 dec_und  <- a_decomposition(lulc, scen$WRS_undeveloped, soil, zones, cn, P_ref, inp$pixel_area)
+cn_change <- rbind(a_cn_change(lulc, scen$WRS_full, soil, zones, cn, inp$pixel_area, params$wet_cn_anchor, "WRS_full"),
+                   a_cn_change(lulc, scen$WRS_undeveloped, soil, zones, cn, inp$pixel_area, params$wet_cn_anchor, "WRS_undeveloped"))
 par(mar = c(4, 10, 2, 1))
 barplot(rev(dec_full$share_of_avoided_pct), names.arg = rev(CCAP_NAMES[as.character(dec_full$source_code)]),
         horiz = TRUE, las = 1, col = rev(ifelse(dec_full$developed, "#b2182b", "#4d9221")),
         xlab = paste0("Share of avoided runoff (%), storm ", storm_focus), main = "Source land cover of restored pixels")
 legend("bottomright", c("developed", "not developed"), fill = c("#b2182b", "#4d9221"), bty = "n")
 knitr::kable(dec_full[, c("source_code", "area_km2", "mean_avoided_mm", "share_of_avoided_pct", "developed")], digits = 2, row.names = FALSE)
+```
+
+Curve number before and after conversion (pixel means over converted pixels, main scenario), by source land cover:
+
+```{r cn-change-table}
+knitr::kable(cn_change[cn_change$scenario == MAIN & cn_change$soil_group == "all",
+                       c("source_name", "area_km2", "share_of_converted_pct", "cn_before", "cn_after", "cn_after_f05", "cn_after_grassland")],
+             digits = 1, row.names = FALSE)
 ```
 
 ## Hindcast 1996-2021
@@ -2043,7 +2079,7 @@ jsonlite::write_json(list(mode = params$mode, synthetic = !real, study = params$
                           wet_unc_max = params$wet_unc_max, wet_cn_anchor = params$wet_cn_anchor, main_scenario = MAIN, knit_time = format(Sys.time())),
                      file.path(outdir, "00_RUN_INFO.json"), auto_unbox = TRUE, pretty = TRUE)
 w(cov, "00_coverage.csv"); w(scn_df, "01_scenarios.csv")
-w(dec_full, "02_decomposition_full.csv"); w(dec_und, "02_decomposition_undeveloped.csv")
+w(dec_full, "02_decomposition_full.csv"); w(dec_und, "02_decomposition_undeveloped.csv"); w(cn_change, "22_cn_before_after.csv")
 if (!is.null(hind)) w(hind, "03_hindcast_1996_2021.csv")
 if (exists("zone_depths")) w(zone_depths, "12_zone_depths_pfds.csv")
 if (exists("lc_tr")) {
