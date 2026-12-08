@@ -1760,6 +1760,29 @@ if (real && run_socio) {
       write.csv(d, f, row.names = FALSE); d
     }))
   }
+  # Census 2010 -> 2020 block-group relationship file (Texas). NFIP claims carry a mix of 2010 and 2020
+  # block-group IDs; 2010 IDs are split across the 2020 block groups they overlap, by shared land area.
+  fetch_bg_relationship <- function() {
+    u <- "https://www2.census.gov/geo/docs/maps-data/data/rel2020/blkgrp/tab20_blkgrp20_blkgrp10_st48.txt"
+    f <- fetch_file(u, file.path(DATA, "socio", basename(u)), 1e5)
+    r <- read.table(f, sep = "|", header = TRUE, colClasses = "character", quote = "", fileEncoding = "UTF-8-BOM")
+    r <- data.frame(bg10 = r$GEOID_BLKGRP_10, bg20 = r$GEOID_BLKGRP_20, part = as.numeric(r$AREALAND_PART))
+    tot <- tapply(r$part, r$bg10, sum); r$w <- ifelse(tot[r$bg10] > 0, r$part / tot[r$bg10], NA)
+    r[!is.na(r$w) & r$w > 0, ]
+  }
+  allocate_claims <- function(claims, geoids, rel) {
+    is20 <- claims$censusGeoid %in% rel$bg20 | claims$censusGeoid %in% geoids
+    k20 <- match(claims$censusGeoid[is20], geoids)
+    c10 <- claims[!is20 & claims$censusGeoid %in% rel$bg10, ]
+    a10 <- merge(data.frame(bg10 = c10$censusGeoid, paid = c10$paid), rel, by = "bg10")
+    k10 <- match(a10$bg20, geoids)
+    B <- length(geoids); f <- function(k, v) { x <- tapply(v, factor(k, levels = seq_len(B)), sum); x[is.na(x)] <- 0; as.numeric(x) }
+    n <- f(k20, rep(1, length(k20))) + f(k10, a10$w); paid <- f(k20, claims$paid[is20]) + f(k10, a10$paid * a10$w)
+    pct <- c(as_2020 = mean(is20), as_2010 = nrow(c10) / nrow(claims), none = 1 - mean(is20) - nrow(c10) / nrow(claims)) * 100
+    cat(sprintf("NFIP claims: %s; block-group ID is 2020 %.1f%%, 2010 %.1f%% (split by land area), unmatched %.1f%%; %s claims fall in the study-area block groups\n",
+                format(nrow(claims), big.mark = ","), pct[1], pct[2], pct[3], format(round(sum(n)), big.mark = ",")))
+    list(n = n, paid = paid, matched_pct = pct[1] + pct[2])
+  }
   fetch_hcfcd_lots <- function() {
     f <- file.path(DATA, "socio", "hcfcd_lots.gpkg")
     if (file.exists(f)) return(st_read(f, quiet = TRUE))
@@ -1798,12 +1821,8 @@ if (run_socio) {
     for (k in 1:4) attrs[[paste0("svi_theme", k)]] <- svi[[paste0("RPL_THEME", k)]][match(substr(attrs$GEOID, 1, 11), svi$FIPS)]
     counties <- sort(unique(substr(bg$GEOID[attrs$frac_in > 0], 1, 5)))
     claims <- fetch_nfip(counties)
-    claims_match_pct <- mean(claims$censusGeoid %in% bg$GEOID) * 100
-    cat(sprintf("NFIP claims in %d counties: %s; %.1f%% match a 2020 block group\n", length(counties),
-                format(nrow(claims), big.mark = ","), claims_match_pct))
-    attrs$claims_n <- tabulate(match(claims$censusGeoid, bg$GEOID), B)
-    attrs$claims_paid <- as.numeric(tapply(claims$paid, factor(match(claims$censusGeoid, bg$GEOID), levels = seq_len(B)), sum))
-    attrs$claims_paid[is.na(attrs$claims_paid)] <- 0
+    ca <- allocate_claims(claims, bg$GEOID, fetch_bg_relationship())
+    attrs$claims_n <- ca$n; attrs$claims_paid <- ca$paid; claims_match_pct <- ca$matched_pct
     lots <- fetch_hcfcd_lots()
     xy <- st_coordinates(st_point_on_surface(st_transform(lots, crs(grid))))
     lot_px <- cellFromXY(grid, xy)
@@ -1866,7 +1885,7 @@ if (run_socio) {
 
 ```{r socio-exposure}
 if (run_socio) {
-  if (real) cat(sprintf("NFIP claims matched to a 2020 block group: %.1f%% (claims geocoded to older block groups or not geocoded are dropped)\n", claims_match_pct))
+  if (real) cat(sprintf("NFIP claims located to a block group (2020 IDs directly, 2010 IDs via the Census relationship file): %.1f%%. Claims are a record of insured losses only; uninsured damage is not included.\n", claims_match_pct))
   knitr::kable(sexp, digits = 2, row.names = FALSE, format.args = list(big.mark = ","),
                caption = "Overlap of large local gain (top quartile of block groups) with high vulnerability (SVI >= 0.75) and with past NFIP claims.")
 }
