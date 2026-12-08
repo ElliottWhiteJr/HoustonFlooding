@@ -181,6 +181,8 @@ monte_carlo <- function(cb, cw, cn, P, n_draws = 1000, cn_rel = 0.10,
   set.seed(seed)
   Z <- dim(cb)[1]
   BR <- matrix(NA_real_, n_draws, Z); cut <- BR
+  land <- matrix(NA_real_, n_draws, 2, dimnames = list(NULL, c("BR_pp", "runoff_cut_pct")))
+  Pz <- if (length(P) == 1) rep(P, Z) else P
   for (i in seq_len(n_draws)) {
     scale <- runif(N_LU, 1 - cn_rel, 1 + cn_rel)
     p <- if (dual_mode == "random") runif(Z) else rep(1, Z)
@@ -193,8 +195,11 @@ monte_carlo <- function(cb, cw, cn, P, n_draws = 1000, cn_rel = 0.10,
     rw <- zone_retention(cw, cn_i, P, scale, p)
     BR[i, ] <- (rw - rb) * 100
     cut[i, ] <- ((1 - rb) - (1 - rw)) / (1 - rb) * 100
+    wb <- attr(rb, "n"); ww <- attr(rw, "n")   # whole study area, pixel-weighted (as landscape())
+    land[i, ] <- c((sum(rw * ww) / sum(ww) - sum(rb * wb) / sum(wb)) * 100,
+                   (1 - sum(Pz * (1 - rw) * ww) / sum(ww) / (sum(Pz * (1 - rb) * wb) / sum(wb))) * 100)
   }
-  list(BR = BR, rel_runoff_cut = cut)
+  list(BR = BR, rel_runoff_cut = cut, landscape = land)
 }
 
 rank_stability <- function(draws, baseline) {
@@ -1263,20 +1268,20 @@ Curve numbers of non-wetland classes are shifted by a class-level multiplicative
 
 ```{r mc-fn}
 a_mc <- function(cb, cw, names, cn, storms, n_draws, cn_rel, seed = 0, wet_f_max = 0, wet_anchor = 8L) {
-  rows <- list(); draws <- list()
+  rows <- list(); draws <- list(); land <- list()
   for (st in names(storms)) {
     P <- storms[[st]]
     mc <- monte_carlo(cb, cw, cn, P, n_draws, cn_rel, "random", seed, wet_f_max, wet_anchor)
     base <- metrics(cb, cw, cn, P)$BR_pp
     rho <- rank_stability(mc$BR, base); ptop <- p_top_k(mc$BR, 3)
-    draws[[st]] <- mc$BR
+    draws[[st]] <- mc$BR; land[[st]] <- mc$landscape
     rows[[st]] <- data.frame(storm = st, zone = names, BR_base_pp = base,
       BR_median = apply(mc$BR, 2, median), BR_p05 = apply(mc$BR, 2, quantile, 0.05, names = FALSE),
       BR_p95 = apply(mc$BR, 2, quantile, 0.95, names = FALSE),
       P_runoff_reduced = colMeans(mc$rel_runoff_cut > 0), P_top3 = ptop,
       median_rank_rho = median(rho, na.rm = TRUE))
   }
-  list(df = do.call(rbind, rows), draws = draws)
+  list(df = do.call(rbind, rows), draws = draws, landscape = land)
 }
 ```
 
@@ -1488,6 +1493,82 @@ legend("topright", c("all potential area", "undeveloped only"), lty = c(1, 2), l
 ```
 
 The shape of this curve is a property of the curve-number method (initial abstraction is a fixed fraction of storage), so it explains why modelled gains can grow with storm size. It should be reported as a property of the method, not as a physical finding.
+
+# 8b. Effect sizes and watershed-level inference
+
+BAU and WRS are deterministic outputs on the same pixels, so pixel-level significance tests (KS, Mann-Whitney) have no inferential meaning: with millions of autocorrelated pixels any difference is "significant", and the model has no sampling error to test. They are replaced by:
+
+1. **Effect sizes with uncertainty ranges** for the whole region: mean retention gain and runoff cut, with 5-95% ranges from the Monte Carlo (CN ±`cn_rel`, random dual-soil split, wetland CN range) and the grassland-like end of the wetland CN range.
+2. **The Kolmogorov-Smirnov distance D as a description only** (largest gap between the BAU and WRS pixel distributions), computed exactly from the count tables; no p-value.
+3. **Watershed-level inference with the correct unit.** The observation is one watershed (n = Z), and each watershed is measured under every storm, so the paired difference BR (WRS minus BAU) is modelled with a random intercept per watershed: `BR ~ 0 + storm + (1 | zone)` (repeated measures). Pairwise storm contrasts report Holm-adjusted p-values and Bonferroni-adjusted 95% intervals. A cluster bootstrap that resamples watersheds gives assumption-free intervals for the mean BR. These describe this set of watersheds; they are not a random sample of a larger population.
+
+```{r effects-fn}
+# Exact KS distance between the BAU and WRS pixel distributions of retention (no p-value).
+# Uses the drained group for dual soils (p_drained = 1), as the base model.
+pixel_values <- function(counts, cn, P) {
+  Z <- dim(counts)[1]; Pz <- if (length(P) == 1) rep(P, Z) else P; v <- c(); w <- c()
+  for (u in unique(Pz)) {
+    i <- which(Pz == u); lut <- make_lut(cn); R <- 1 - runoff_depth(u, lut, LAM) / u
+    m <- apply(counts[i, , , drop = FALSE], c(2, 3), sum)          # land cover x soil code
+    for (s in 1:7) { g <- if (s <= 4) s else DUAL[[as.character(s)]][1]
+      ok <- m[, s] > 0 & !is.na(R[, g]); v <- c(v, R[ok, g]); w <- c(w, m[ok, s]) }
+  }
+  data.frame(v = v, w = w)
+}
+ks_distance <- function(cb, cw, cn, P) {
+  a <- pixel_values(cb, cn, P); b <- pixel_values(cw, cn, P); x <- sort(unique(c(a$v, b$v)))
+  Fa <- cumsum(tapply(a$w, factor(a$v, levels = x), sum, default = 0)) / sum(a$w)
+  Fb <- cumsum(tapply(b$w, factor(b$v, levels = x), sum, default = 0)) / sum(b$w)
+  max(abs(Fa - Fb))
+}
+a_effects <- function(cb, cw, cn, storms, mc, wrange) {
+  do.call(rbind, lapply(names(storms), function(st) {
+    P <- storms[[st]]; L <- landscape(cb, cw, cn, P); d <- mc$landscape[[st]]
+    g <- wrange[wrange$zone == "ALL (landscape)" & wrange$storm == st & wrange$f_to_anchor == 1, ]
+    q <- function(x, p) quantile(x, p, names = FALSE)
+    data.frame(storm = st, R_bau_pct = L$R_bau * 100, R_wrs_pct = L$R_wrs * 100,
+               BR_pp = L$BR_pp, BR_mc_p05 = q(d[, 1], .05), BR_mc_p95 = q(d[, 1], .95), BR_wetlands_as_grass = g$BR_pp,
+               runoff_cut_pct = L$runoff_cut_pct, cut_mc_p05 = q(d[, 2], .05), cut_mc_p95 = q(d[, 2], .95),
+               cut_wetlands_as_grass = g$runoff_cut_pct, ks_D = ks_distance(cb, cw, cn, P))
+  }))
+}
+# Watershed-level repeated-measures model of BR, Holm-corrected storm contrasts, and a cluster bootstrap.
+a_watershed_inference <- function(d, B = 2000, seed = 1) {
+  d$storm <- factor(d$storm, levels = unique(d$storm)); d$zone <- factor(d$zone); St <- levels(d$storm)
+  out <- list()
+  if (requireNamespace("lme4", quietly = TRUE) && nlevels(d$zone) >= 3) {
+    useT <- requireNamespace("lmerTest", quietly = TRUE)
+    fit <- suppressMessages(if (useT) lmerTest::lmer(BR_pp ~ 0 + storm + (1 | zone), d) else lme4::lmer(BR_pp ~ 0 + storm + (1 | zone), d))
+    cf <- summary(fit)$coefficients; V <- as.matrix(vcov(fit)); dfv <- if (useT) cf[, "df"] else rep(Inf, nrow(cf))
+    ci <- function(e, se, df) e + c(-1, 1) * qt(0.975, df) * se
+    for (k in seq_along(St)) { e <- cf[k, 1]; se <- cf[k, 2]; r <- ci(e, se, dfv[k])
+      out[[length(out) + 1]] <- data.frame(term = paste("mean BR,", St[k]), estimate = e, se = se, ci_lo = r[1], ci_hi = r[2], df = dfv[k], p = NA, p_holm = NA) }
+    pr <- combn(seq_along(St), 2); cc <- list()
+    for (j in seq_len(ncol(pr))) { a <- pr[1, j]; b <- pr[2, j]; L <- numeric(length(St)); L[c(b, a)] <- c(1, -1)
+      e <- sum(L * cf[, 1]); se <- sqrt(drop(t(L) %*% V %*% L)); df <- min(dfv[c(a, b)])
+      cc[[j]] <- data.frame(term = sprintf("%s minus %s", St[b], St[a]), estimate = e, se = se, df = df, p = 2 * pt(-abs(e / se), df)) }
+    cc <- do.call(rbind, cc); cc$p_holm <- p.adjust(cc$p, "holm")
+    a2 <- 0.05 / nrow(cc)   # Bonferroni-adjusted 95% intervals (conservative), next to Holm-adjusted p-values
+    cc$ci_lo <- cc$estimate - qt(1 - a2 / 2, cc$df) * cc$se; cc$ci_hi <- cc$estimate + qt(1 - a2 / 2, cc$df) * cc$se
+    out[[length(out) + 1]] <- cc[, c("term", "estimate", "se", "ci_lo", "ci_hi", "df", "p", "p_holm")]
+    vc <- as.data.frame(lme4::VarCorr(fit))
+    out[[length(out) + 1]] <- data.frame(term = c("SD between watersheds", "SD residual"), estimate = vc$sdcor, se = NA, ci_lo = NA, ci_hi = NA, df = NA, p = NA, p_holm = NA)
+  }
+  set.seed(seed); zs <- levels(d$zone)   # cluster bootstrap over watersheds
+  bs <- replicate(B, { s <- sample(zs, replace = TRUE); sapply(St, function(k) mean(unlist(lapply(s, function(z) d$BR_pp[d$zone == z & d$storm == k])))) })
+  bs <- matrix(bs, nrow = length(St))
+  out[[length(out) + 1]] <- data.frame(term = paste("mean BR (cluster bootstrap),", St), estimate = sapply(St, function(k) mean(d$BR_pp[d$storm == k])),
+                                       se = apply(bs, 1, sd), ci_lo = apply(bs, 1, quantile, 0.025), ci_hi = apply(bs, 1, quantile, 0.975), df = NA, p = NA, p_holm = NA)
+  r <- do.call(rbind, out); rownames(r) <- NULL; r
+}
+```
+
+```{r effects}
+effects <- a_effects(cb, cw, cn, storms, mc, wrange)
+knitr::kable(effects, digits = 3, row.names = FALSE, caption = "Whole-region effect sizes (Monte Carlo 5-95% ranges; KS D is descriptive)")
+winf <- a_watershed_inference(scn_df[scn_df$scenario == MAIN, c("zone", "storm", "BR_pp")])
+knitr::kable(winf, digits = 3, row.names = FALSE, caption = "Watershed-level BR: repeated-measures model, Holm-corrected storm contrasts, cluster bootstrap")
+```
 
 # 9. Pre-specified robustness criteria
 
@@ -2021,7 +2102,7 @@ if (run_socio) {
     w(data.frame(x = xy[, 1], y = xy[, 2], year = lot_year), "14_socio_buyout_lots_xy.csv")
   }
 }
-w(wrange, "19_wetland_cn_range.csv"); w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")
+w(wrange, "19_wetland_cn_range.csv"); w(effects, "20_effect_sizes.csv"); w(winf, "21_watershed_inference.csv"); w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")
 jsonlite::write_json(summ, file.path(outdir, "08_summary.json"), auto_unbox = TRUE, pretty = TRUE)
 list.files(outdir)
 ```
