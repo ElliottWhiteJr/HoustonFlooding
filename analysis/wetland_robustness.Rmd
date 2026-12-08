@@ -1517,9 +1517,9 @@ pixel_values <- function(counts, cn, P) {
 }
 ks_distance <- function(cb, cw, cn, P) {
   a <- pixel_values(cb, cn, P); b <- pixel_values(cw, cn, P); x <- sort(unique(c(a$v, b$v)))
-  Fa <- cumsum(tapply(a$w, factor(a$v, levels = x), sum, default = 0)) / sum(a$w)
-  Fb <- cumsum(tapply(b$w, factor(b$v, levels = x), sum, default = 0)) / sum(b$w)
-  max(abs(Fa - Fb))
+  # weighted ECDFs evaluated at every observed value (numeric comparison; factor levels can collide)
+  F <- function(d) { o <- order(d$v); cw <- c(0, cumsum(as.numeric(d$w[o]))) / sum(as.numeric(d$w)); cw[findInterval(x, d$v[o]) + 1] }
+  max(abs(F(a) - F(b)))
 }
 a_effects <- function(cb, cw, cn, storms, mc, wrange) {
   do.call(rbind, lapply(names(storms), function(st) {
@@ -2032,7 +2032,7 @@ dir.create(outdir, showWarnings = FALSE)
 w <- function(x, f) write.csv(x, file.path(outdir, f), row.names = FALSE)
 jsonlite::write_json(list(mode = params$mode, synthetic = !real, study = params$study, zone_level = params$zone_level,
                           n_zones = Z, zone_examples = head(zone_names, 3), storms = as.list(storm_mid), rain = params$rain,
-                          cn_table = if (real) params$cn_table else "SYNTH_CN (illustrative)", cn_rel = params$cn_rel,
+                          cn_table = if (real) params$cn_table else "SYNTH_CN (illustrative)", cn_rel = params$cn_rel, draws = params$draws,
                           wet_unc_max = params$wet_unc_max, wet_cn_anchor = params$wet_cn_anchor, main_scenario = MAIN, knit_time = format(Sys.time())),
                      file.path(outdir, "00_RUN_INFO.json"), auto_unbox = TRUE, pretty = TRUE)
 w(cov, "00_coverage.csv"); w(scn_df, "01_scenarios.csv")

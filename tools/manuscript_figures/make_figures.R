@@ -290,6 +290,33 @@ if (!is.null(wr)) {
   figs$f8$caption <- paste0(figs$f8$caption, sprintf(" If wetlands retain only as much as grassland, %d, %d and %d of %d watersheds keep their category.", keep1[1], keep1[2], keep1[3], length(zn)))
 }
 
+# Table 7. effect sizes and watershed-level inference (replaces pixel-level significance tests)
+es <- if (file.exists(file.path(RES, "20_effect_sizes.csv"))) rd("20_effect_sizes.csv") else NULL
+wi <- if (file.exists(file.path(RES, "21_watershed_inference.csv"))) rd("21_watershed_inference.csv") else NULL
+if (!is.null(es) && !is.null(wi)) {
+  e <- es[match(ST, es$storm), ]; rng <- function(a, lo, hi) sprintf("%s [%s, %s]", fmt(a), fmt(lo), fmt(hi))
+  ks <- setNames(e$ks_D, ST)
+  ci <- function(term) { r <- wi[wi$term == term, ]; if (!nrow(r)) return("-"); rng(r$estimate, r$ci_lo, r$ci_hi) }
+  pv <- function(p) if (is.na(p)) "" else if (p < 0.001) "Holm p < 0.001" else sprintf("Holm p = %.3f", p)
+  reg <- data.frame(Measure = c("Mean retention gain, whole region, pp [Monte Carlo 5-95%]", "Runoff cut, whole region, % [Monte Carlo 5-95%]",
+                                "Mean retention gain if wetlands act like grassland (pp)", "Runoff cut if wetlands act like grassland (%)",
+                                "Largest ECDF gap between BAU and WRS (KS D, descriptive)",
+                                "Mean watershed BR, pp [95% CI, mixed model]", "Mean watershed BR, pp [95% CI, cluster bootstrap]"), check.names = FALSE)
+  for (i in seq_along(ST)) reg[[SL[ST[i]]]] <- c(rng(e$BR_pp[i], e$BR_mc_p05[i], e$BR_mc_p95[i]), rng(e$runoff_cut_pct[i], e$cut_mc_p05[i], e$cut_mc_p95[i]),
+    fmt(e$BR_wetlands_as_grass[i]), fmt(e$cut_wetlands_as_grass[i]), sprintf("%.3f", e$ks_D[i]),
+    ci(paste0("mean BR, ", ST[i])), ci(paste0("mean BR (cluster bootstrap), ", ST[i])))
+  ctr <- wi[grepl(" minus ", wi$term) & sapply(wi$term, function(t) all(strsplit(t, " minus ")[[1]] %in% ST)), ]
+  ctab <- data.frame(Contrast = vapply(strsplit(ctr$term, " minus "), function(x) paste(SL[x[1]], "minus", SL[x[2]]), ""),
+    `Difference in mean BR, pp [95% CI]` = mapply(rng, ctr$estimate, ctr$ci_lo, ctr$ci_hi), `Test` = vapply(ctr$p_holm, pv, ""), check.names = FALSE)
+  sdb <- wi$estimate[wi$term == "SD between watersheds"]; sdr <- wi$estimate[wi$term == "SD residual"]
+  t7 <- rbind(reg, setNames(data.frame(ctab$Contrast, ctab[[2]], ctab$Test, rep("", nrow(ctab))[seq_len(nrow(ctab))], check.names = FALSE)[, seq_len(ncol(reg))], names(reg)))
+  tabs$t7 <- list(title = "Table 7. Effect sizes and watershed-level inference (in place of pixel-level significance tests).", df = t7,
+    note = sprintf("Pixels are not independent samples (neighbouring pixels share land cover, soil and rainfall), so pixel-level p-values are not reported. Region-wide values are exact (computed from count tables); bracketed ranges are the 5th-95th percentiles of %s Monte Carlo draws of the curve numbers. KS D is the largest gap between the BAU and WRS cumulative distributions (Figure 5) and is descriptive only. Watershed rows treat each of the %d HCFCD watersheds as one unit: BR ~ storm + (1 | watershed), Satterthwaite degrees of freedom; storm contrasts use Bonferroni-adjusted 95%% intervals and Holm-adjusted p-values. Between-watershed SD %s pp, within-watershed (between-storm) SD %s pp. The cluster bootstrap resamples whole watersheds (2,000 resamples).",
+      fmt(if (is.null(info$draws)) 1000 else info$draws, 0), nZ, fmt(sdb), fmt(sdr)))
+}
+figs$f5$caption <- sub("the largest ECDF separation \\(Kolmogorov-Smirnov D\\) was ([0-9.]+), ([0-9.]+) and ([0-9.]+)\\.",
+  sprintf("the largest ECDF separation (Kolmogorov-Smirnov D, descriptive only) was %.3f, %.3f and %.3f.", ks[1], ks[2], ks[3]), figs$f5$caption)
+
 # ================================================================== socioeconomic analogues
 tabs$t3 <- list(title = "Table 3. Data sources used for the community-scale (socioeconomic) analysis.",
   df = data.frame(`Layer/Data` = c("Census geography", "Population and households", "Social vulnerability", "Flood insurance claims", "Buyouts (proxy)"),
@@ -433,7 +460,7 @@ add_tab <- function(doc, t) { doc <- cap(doc, t$title); doc <- body_add_flextabl
 add_fig <- function(doc, f, w = 6.5) { d <- dim(png::readPNG(f$file, native = TRUE)); doc <- body_add_img(doc, f$file, width = w, height = w * d[1] / d[2]); doc <- cap(doc, f$caption); body_add_par(doc, "") }
 doc <- body_add_fpar(doc, fpar(ftext("Part 1. Runoff model", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t1); for (k in c("f2", "f3", "f4", "f5")) doc <- add_fig(doc, figs[[k]])
-doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]]); if (!is.null(tabs$t6)) doc <- add_tab(doc, tabs$t6)
+doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]]); if (!is.null(tabs$t6)) doc <- add_tab(doc, tabs$t6); if (!is.null(tabs$t7)) doc <- add_tab(doc, tabs$t7)
 doc <- body_add_break(doc)
 doc <- body_add_fpar(doc, fpar(ftext("Part 2. Community scale", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t3); doc <- add_tab(doc, tabs$t4); for (k in c("f9", "f10", "f11", "f12", "f13")) doc <- add_fig(doc, figs[[k]]); doc <- add_tab(doc, tabs$t5)
@@ -441,9 +468,9 @@ docx <- file.path(OUT, "wetland_hcfcd_tables_figures.docx"); print(doc, target =
 writeLines(vapply(figs, function(f) paste0(basename(f$file), "\t", f$caption), ""), file.path(OUT, "figure_captions.txt"))
 cat("wrote", docx, "and", length(figs), "figures,", length(tabs), "tables to", OUT, "\n")
 # Table titles, notes and bold rows, plus document order, for tools/manuscript_figures/build_html.py
-meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
+meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6", "t7"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
 names(meta) <- sub("^t", "table", names(meta))
 jsonlite::write_json(list(tables = meta, order = list(
-  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6"),
+  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6", if (!is.null(tabs$t7)) "table7"),
   part2 = c("table3", "table4", "fig09", "fig10", "fig11", "fig12", "fig13", "table5"))),
   file.path(OUT, "tables_meta.json"), auto_unbox = TRUE, pretty = TRUE, null = "null")
