@@ -116,6 +116,12 @@ Real-run progress on the author's machine, study = hcfcd:
 - 2026-12-08: wetland CN range (`a_wet_range()`, 19_wetland_cn_range.csv; f = 0/0.25/0.5/1 toward the grassland anchor).
   Undeveloped-only run, 1-h 100-yr runoff cut 9.2/9.2/8.7/0.9%; 24-h 100-yr 11.2/10.0/6.1/0.3%; classes unchanged up to
   f = 0.5, 19/19/17 of 23 kept at f = 1 (1-h storms). Manuscript Table 6, Table 4 grassland-like column, Fig 7 range bars.
+- 2026-12-08: pixel-level significance tests replaced (section 8b). 20_effect_sizes.csv: region-wide BR and runoff cut with
+  Monte Carlo 5-95% ranges (one-sided, because wetland CNs only move toward grassland), grassland-like values and the exact
+  KS D (descriptive). 21_watershed_inference.csv: BR ~ 0 + storm + (1 | zone) (lmerTest), Bonferroni CIs and Holm p for storm
+  contrasts, plus a cluster bootstrap over watersheds. The model assumes equal spread across storms (1-yr CI dips below 0),
+  so manuscript Table 7 uses the bootstrap for means and the model for contrasts. Undeveloped run, 1-h storms: mean
+  watershed BR 1.7/4.2/4.9 pp; 100- vs 1-yr +2.5 pp (Holm p < 0.001), 500- vs 100-yr +0.7 pp (p = 0.37); KS D 0.10-0.11.
 - Summary pages for co-authors are built by `tools/summary_pages/` (see its README); output in
   `analysis/summary_pages/` (gitignored). Their narrative text reflects results as of 2026-12-08.
 

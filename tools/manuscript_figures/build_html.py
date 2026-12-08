@@ -23,8 +23,12 @@ def label_split(text):
     k = text.find(". ")
     return (text[:k + 1], text[k + 2:]) if 0 < k < 12 else ("", text)
 
-NUM = set("0123456789.,-+$()% \u00b1")
-def numeric(v): return v != "" and all(ch in NUM for ch in v) and any(ch.isdigit() for ch in v)
+NUM = set("0123456789.,-+$()%[]; \u00b1")
+WORDS = ("p < ", "p = ")
+def numeric(v):
+    s = v
+    for w in WORDS: s = s.replace(w, "")
+    return (v == "-" or (s != "" and all(ch in NUM for ch in s) and any(ch.isdigit() for ch in s)))
 
 def table(key):
     m = meta["tables"][key]

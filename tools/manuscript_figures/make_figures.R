@@ -301,18 +301,18 @@ if (!is.null(es) && !is.null(wi)) {
   reg <- data.frame(Measure = c("Mean retention gain, whole region, pp [Monte Carlo 5-95%]", "Runoff cut, whole region, % [Monte Carlo 5-95%]",
                                 "Mean retention gain if wetlands act like grassland (pp)", "Runoff cut if wetlands act like grassland (%)",
                                 "Largest ECDF gap between BAU and WRS (KS D, descriptive)",
-                                "Mean watershed BR, pp [95% CI, mixed model]", "Mean watershed BR, pp [95% CI, cluster bootstrap]"), check.names = FALSE)
+                                "Mean watershed BR, pp [95% CI, cluster bootstrap]"), check.names = FALSE)
   for (i in seq_along(ST)) reg[[SL[ST[i]]]] <- c(rng(e$BR_pp[i], e$BR_mc_p05[i], e$BR_mc_p95[i]), rng(e$runoff_cut_pct[i], e$cut_mc_p05[i], e$cut_mc_p95[i]),
     fmt(e$BR_wetlands_as_grass[i]), fmt(e$cut_wetlands_as_grass[i]), sprintf("%.3f", e$ks_D[i]),
-    ci(paste0("mean BR, ", ST[i])), ci(paste0("mean BR (cluster bootstrap), ", ST[i])))
-  ctr <- wi[grepl(" minus ", wi$term) & sapply(wi$term, function(t) all(strsplit(t, " minus ")[[1]] %in% ST)), ]
-  ctab <- data.frame(Contrast = vapply(strsplit(ctr$term, " minus "), function(x) paste(SL[x[1]], "minus", SL[x[2]]), ""),
-    `Difference in mean BR, pp [95% CI]` = mapply(rng, ctr$estimate, ctr$ci_lo, ctr$ci_hi), `Test` = vapply(ctr$p_holm, pv, ""), check.names = FALSE)
+    ci(paste0("mean BR (cluster bootstrap), ", ST[i])))
+  cst <- function(x, y) { r <- wi[wi$term == paste(x, "minus", y), ]; if (!nrow(r)) return("-")
+    paste0(rng(r$estimate, r$ci_lo, r$ci_hi), "; ", sub("Holm p", "p", pv(r$p_holm))) }
   sdb <- wi$estimate[wi$term == "SD between watersheds"]; sdr <- wi$estimate[wi$term == "SD residual"]
-  t7 <- rbind(reg, setNames(data.frame(ctab$Contrast, ctab[[2]], ctab$Test, rep("", nrow(ctab))[seq_len(nrow(ctab))], check.names = FALSE)[, seq_len(ncol(reg))], names(reg)))
+  t7 <- rbind(reg, setNames(data.frame(c("Change in mean watershed BR from the previous storm, pp [95% CI]; Holm p", "Change in mean watershed BR from the 1-year storm, pp [95% CI]; Holm p"),
+    sapply(seq_along(ST), function(i) c(if (i == 1) "-" else cst(ST[i], ST[i - 1]), if (i == 1) "-" else cst(ST[i], ST[1]))), check.names = FALSE), names(reg)))
   tabs$t7 <- list(title = "Table 7. Effect sizes and watershed-level inference (in place of pixel-level significance tests).", df = t7,
-    note = sprintf("Pixels are not independent samples (neighbouring pixels share land cover, soil and rainfall), so pixel-level p-values are not reported. Region-wide values are exact (computed from count tables); bracketed ranges are the 5th-95th percentiles of %s Monte Carlo draws of the curve numbers. KS D is the largest gap between the BAU and WRS cumulative distributions (Figure 5) and is descriptive only. Watershed rows treat each of the %d HCFCD watersheds as one unit: BR ~ storm + (1 | watershed), Satterthwaite degrees of freedom; storm contrasts use Bonferroni-adjusted 95%% intervals and Holm-adjusted p-values. Between-watershed SD %s pp, within-watershed (between-storm) SD %s pp. The cluster bootstrap resamples whole watersheds (2,000 resamples).",
-      fmt(if (is.null(info$draws)) 1000 else info$draws, 0), nZ, fmt(sdb), fmt(sdr)))
+    note = sprintf("Pixels are not independent samples (neighbouring pixels share land cover, soil and rainfall), so pixel-level p-values are not reported. Region-wide values are exact (computed from count tables). Bracketed ranges are the 5th-95th percentiles of %s Monte Carlo draws of the curve numbers; they are asymmetric because wetland curve numbers can only rise from the table value (CN = 1) toward grassland. KS D is the largest gap between the BAU and WRS cumulative distributions (Figure 5) and is descriptive only. Watershed rows treat each of the %d HCFCD watersheds as one unit. Means use a cluster bootstrap that resamples whole watersheds (2,000 resamples). Storm contrasts come from BR ~ storm + (1 | watershed) fitted to all %d design storms (Satterthwaite degrees of freedom), with Bonferroni-adjusted 95%% intervals and Holm-adjusted p-values over all %d storm pairs. Between-watershed SD %s pp, within-watershed SD %s pp.",
+      fmt(if (is.null(info$draws)) 1000 else info$draws, 0), nZ, length(unique(es$storm)), sum(grepl(" minus ", wi$term)), fmt(sdb), fmt(sdr)))
 }
 figs$f5$caption <- sub("the largest ECDF separation \\(Kolmogorov-Smirnov D\\) was ([0-9.]+), ([0-9.]+) and ([0-9.]+)\\.",
   sprintf("the largest ECDF separation (Kolmogorov-Smirnov D, descriptive only) was %.3f, %.3f and %.3f.", ks[1], ks[2], ks[3]), figs$f5$caption)
