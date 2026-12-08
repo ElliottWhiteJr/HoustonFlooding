@@ -130,5 +130,8 @@ Real-run progress on the author's machine, study = hcfcd:
   match, mean error 0.23 pp vs 0.59), which explains the Goose Creek and Highlands Reservoir OR gaps
   (~22% open water). State the basis in the revised methods.
 
+- Main scenario (2026-12-08): undeveloped land only (`main_scenario = "WRS_undeveloped"`); the full WRS, which also
+  converts developed land, is reported as an upper bound.
+
 ## Open questions for the authors (do not decide these silently)
 - None at present.
