@@ -1938,6 +1938,51 @@ if (run_socio) {
   jsonlite::write_json(sbuy[c("n_lots", "n_outside", "share_convertible_pct", "share_wetpot_5to9_pct")],
                        file.path(outdir, "14_socio_buyouts_summary.json"), auto_unbox = TRUE, pretty = TRUE)
 }
+# ---- manuscript-style exports (figures and tables built by tools/manuscript_figures/)
+shares <- data.frame(zone = zone_names, existing_pct = wetland_share(lulc, zones, soil, Z),
+                     potential_pct = wetland_share(scen$WRS_full, zones, soil, Z))
+shares$OR_pp <- shares$potential_pct - shares$existing_pct
+w(shares, "15_wetland_shares.csv")
+lut <- make_lut(cn); hist_rows <- list(); ret_px <- list()
+for (sn in c("BAU", "WRS")) {
+  cnp <- cn_pixel(if (sn == "BAU") lulc else scen$WRS_full, soil, lut); ok <- zones >= 1 & !is.na(cnp)
+  for (st in intersect(c("1h_1yr", "1h_100yr", "1h_500yr"), names(storms))) {
+    P <- storms[[st]]; Pp <- if (length(P) > 1) P[zones[ok]] else P
+    r <- 1 - runoff_depth(Pp, cnp[ok]) / Pp
+    hist_rows[[length(hist_rows) + 1]] <- data.frame(scenario = sn, storm = st, r_milli = 0:1000,
+                                                     n = tabulate(pmin(pmax(round(r * 1000), 0), 1000) + 1L, 1001))
+    if (real) { v <- rep(NA_integer_, length(ok)); v[ok] <- as.integer(round(r * 1000)); ret_px[[paste(sn, st, sep = "_")]] <- v }
+  }
+}
+w(do.call(rbind, hist_rows), "16_retention_hist.csv")
+lc_k <- zones >= 1 & inp$lulc96 >= 0 & inp$lulc21 >= 0
+lc_cls <- as.data.frame(table(from = inp$lulc96[lc_k], to = inp$lulc21[lc_k]), stringsAsFactors = FALSE)
+lc_cls <- lc_cls[lc_cls$Freq > 0, ]; lc_cls$km2 <- lc_cls$Freq * inp$pixel_area / 1e6
+w(lc_cls, "18_lc_1996_2021_classes.csv")
+if (real) {
+  for (k in names(ret_px)) { r <- rast(grid); values(r) <- ret_px[[k]]
+    writeRaster(r, file.path(outdir, sprintf("17_retention_%s.tif", k)), datatype = "INT2U", NAflag = 65535, overwrite = TRUE) }
+  wm <- rep(NA_integer_, length(zones)); wm[zones >= 1 & lulc %in% WETLAND] <- 1L
+  wm[zones >= 1 & scen$WRS_full == RESTORED_CODE] <- 2L
+  r <- rast(grid); values(r) <- wm; writeRaster(r, file.path(outdir, "17_wetland_map.tif"), datatype = "INT1U", NAflag = 255, overwrite = TRUE)
+  st_write(gdf[, "name"], file.path(outdir, "17_zones.gpkg"), delete_dsn = TRUE, quiet = TRUE)
+  if (!is.null(ws)) st_write(ws[, c("unit", "name")], file.path(outdir, "17_hcfcd_watersheds.gpkg"), delete_dsn = TRUE, quiet = TRUE)
+}
+if (run_socio) {
+  s <- sd[sd$storm == storm_focus, ]; s <- s[order(s$bg), ]
+  share <- sbg$xt / pmax(rowSums(sbg$xt), 1); wt <- ifelse(is.na(s$w), 0, s$w)
+  pw <- function(x) colSums(share * wt * ifelse(is.na(x), 0, x)) / pmax(colSums(share * wt * !is.na(x)), 1e-9)
+  okl <- !is.na(lot_px) & lot_px >= 1 & lot_px <= length(zones)
+  prof <- data.frame(zone = zone_names, population = colSums(share * wt), income_mean = pw(s$income),
+                     minority_pct = pw(100 * (1 - s$white / pmax(s$pop, 1))),
+                     renter_pct = if ("renter_pct" %in% names(s)) pw(s$renter_pct) else NA,
+                     svi_mean = pw(s$svi), buyout_lots = tabulate(zones[lot_px[okl]][zones[lot_px[okl]] >= 1], Z))
+  w(prof, "14_socio_unit_profile.csv")
+  if (real) {
+    st_write(bg[, "GEOID"], file.path(outdir, "14_socio_blockgroups.gpkg"), delete_dsn = TRUE, quiet = TRUE)
+    w(data.frame(x = xy[, 1], y = xy[, 2], year = lot_year), "14_socio_buyout_lots_xy.csv")
+  }
+}
 w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")
 jsonlite::write_json(summ, file.path(outdir, "08_summary.json"), auto_unbox = TRUE, pretty = TRUE)
 list.files(outdir)
