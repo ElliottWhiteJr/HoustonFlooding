@@ -324,6 +324,37 @@ if (!is.null(es) && !is.null(wi)) {
 figs$f5$caption <- sub("the largest ECDF separation \\(Kolmogorov-Smirnov D\\) was ([0-9.]+), ([0-9.]+) and ([0-9.]+)\\.",
   sprintf("the largest ECDF separation (Kolmogorov-Smirnov D, descriptive only) was %.3f, %.3f and %.3f.", ks[1], ks[2], ks[3]), figs$f5$caption)
 
+# Table 8. short (1-h) vs long-duration (24-h) design storms (replaces the "Harvey-type" framing of the 1-h 500-yr storm)
+L8 <- c("1h_100yr" = "1-h 100-year", "1h_500yr" = "1-h 500-year", "24h_100yr" = "24-h 100-year", "24h_500yr" = "24-h 500-year")
+zd <- if (file.exists(file.path(RES, "12_zone_depths_pfds.csv"))) rd("12_zone_depths_pfds.csv") else NULL
+if (!is.null(es) && !is.null(wi) && all(names(L8) %in% es$storm) && all(names(L8) %in% orbr$storm)) {
+  S8 <- names(L8); crit <- rd("09_criteria.csv"); ref <- orbr[orbr$storm == "1h_100yr", ]
+  col8 <- function(st) {
+    e8 <- es[es$storm == st, ]; o <- orbr[orbr$storm == st, ]; o <- o[match(ref$zone, o$zone), ]
+    sm <- scn[scn$scenario == MAIN & scn$storm == st, ]; sf <- scn[scn$scenario == "WRS_full" & scn$storm == st, ]
+    cr <- crit[crit$storm == st, ]; ctr <- wi[wi$term == paste(st, "minus 1h_100yr"), ]
+    c(if (is.null(zd)) "-" else sprintf("%s-%s", fmt(min(zd[[st]]), 0), fmt(max(zd[[st]]), 0)),
+      sprintf("%s \u2192 %s", fmt(e8$R_bau_pct), fmt(e8$R_wrs_pct)),
+      sprintf("%s [%s, %s]", fmt(e8$runoff_cut_pct), fmt(e8$cut_mc_p05), fmt(e8$cut_mc_p95)),
+      fmt(sum(sm$V_avoided_Mm3)), fmt(e8$cut_wetlands_as_grass), fmt(sf$landscape_cut_pct[1]),
+      fmt(median(o$BR_pp)), ci(paste0("mean BR (cluster bootstrap), ", st)),
+      if (nrow(ctr)) paste0(rng(ctr$estimate, ctr$ci_lo, ctr$ci_hi), "; ", sub("Holm p", "p", pv(ctr$p_holm))) else "-",
+      sprintf("%.2f", cor(rank(o$BR_pp), rank(ref$BR_pp))), as.character(sum(o$class_median == ref$class_median)),
+      as.character(sum(o$class_median == "HH")), sprintf("%d of %d", sum(as.logical(cr$pass)), nrow(cr)))
+  }
+  t8 <- data.frame(Measure = c("Rainfall depth across watersheds (mm)", "Mean pixel retention, BAU \u2192 WRS (%)",
+    "Runoff cut, whole region, % [Monte Carlo 5-95%]", "Avoided runoff volume (million m³)",
+    "Runoff cut if wetlands act like grassland (%)", "Runoff cut, full WRS incl. developed land (upper bound, %)",
+    "Median watershed BR (pp)", "Mean watershed BR, pp [95% CI, cluster bootstrap]",
+    "Mean watershed BR minus 1-h 100-year, pp [95% CI]; Holm p", "Rank correlation of watershed BR with 1-h 100-year (Spearman)",
+    sprintf("Watersheds in the same priority class as 1-h 100-year (of %d)", nrow(ref)), "High OR / High BR watersheds",
+    "Pre-specified robustness criteria passed"), check.names = FALSE)
+  for (st in S8) t8[[L8[st]]] <- col8(st)
+  t8$`1-h 100-year`[c(9, 10, 11)] <- "-"
+  tabs$t8 <- list(title = "Table 8. Short (1-h) and long-duration (24-h) design storms.", df = t8,
+    note = sprintf("Rainfall depths are NOAA Atlas 14 values queried for each watershed. All storms use the same curve-number model, a single event with no routing, infiltration recovery or antecedent wetting between bursts, so the 24-h storms test whether the conclusions hold for long-duration rainfall; they do not represent a multi-day event such as Hurricane Harvey (2017). Monte Carlo ranges are one-sided, as in Table 7: wetland curve numbers can only rise toward grassland, and long storms are the most sensitive to that. Priority classes use median OR and BR thresholds; OR does not depend on the storm. Contrasts come from the watershed mixed model in Table 7 (Bonferroni 95%% intervals, Holm p over all %d storm pairs).", sum(grepl(" minus ", wi$term))))
+}
+
 # ================================================================== socioeconomic analogues
 tabs$t3 <- list(title = "Table 3. Data sources used for the community-scale (socioeconomic) analysis.",
   df = data.frame(`Layer/Data` = c("Census geography", "Population and households", "Social vulnerability", "Flood insurance claims", "Buyouts (proxy)"),
@@ -467,7 +498,7 @@ add_tab <- function(doc, t) { doc <- cap(doc, t$title); doc <- body_add_flextabl
 add_fig <- function(doc, f, w = 6.5) { d <- dim(png::readPNG(f$file, native = TRUE)); doc <- body_add_img(doc, f$file, width = w, height = w * d[1] / d[2]); doc <- cap(doc, f$caption); body_add_par(doc, "") }
 doc <- body_add_fpar(doc, fpar(ftext("Part 1. Runoff model", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t1); for (k in c("f2", "f3", "f4", "f5")) doc <- add_fig(doc, figs[[k]])
-doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]]); if (!is.null(tabs$t6)) doc <- add_tab(doc, tabs$t6); if (!is.null(tabs$t7)) doc <- add_tab(doc, tabs$t7)
+doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]]); if (!is.null(tabs$t6)) doc <- add_tab(doc, tabs$t6); if (!is.null(tabs$t7)) doc <- add_tab(doc, tabs$t7); if (!is.null(tabs$t8)) doc <- add_tab(doc, tabs$t8)
 doc <- body_add_break(doc)
 doc <- body_add_fpar(doc, fpar(ftext("Part 2. Community scale", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t3); doc <- add_tab(doc, tabs$t4); for (k in c("f9", "f10", "f11", "f12", "f13")) doc <- add_fig(doc, figs[[k]]); doc <- add_tab(doc, tabs$t5)
@@ -475,9 +506,9 @@ docx <- file.path(OUT, "wetland_hcfcd_tables_figures.docx"); print(doc, target =
 writeLines(vapply(figs, function(f) paste0(basename(f$file), "\t", f$caption), ""), file.path(OUT, "figure_captions.txt"))
 cat("wrote", docx, "and", length(figs), "figures,", length(tabs), "tables to", OUT, "\n")
 # Table titles, notes and bold rows, plus document order, for tools/manuscript_figures/build_html.py
-meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6", "t7"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
+meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
 names(meta) <- sub("^t", "table", names(meta))
 jsonlite::write_json(list(tables = meta, order = list(
-  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6", if (!is.null(tabs$t7)) "table7"),
+  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6", if (!is.null(tabs$t7)) "table7", if (!is.null(tabs$t8)) "table8"),
   part2 = c("table3", "table4", "fig09", "fig10", "fig11", "fig12", "fig13", "table5"))),
   file.path(OUT, "tables_meta.json"), auto_unbox = TRUE, pretty = TRUE, null = "null")

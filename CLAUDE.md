@@ -127,6 +127,10 @@ Real-run progress on the author's machine, study = hcfcd:
   justification (summary pages parse it). Manuscript Fig 6 = runoff cut and avoided volume maps. Undeveloped run: avoided
   6.9/42.6/65.4 million m3 (1-h 1/100/500-yr) over 7,153 km2 of modelled land. Only results_hcfcd_watershed_pfds_zonal_undev
   has been re-run; older result folders still carry eq1ft columns, and make_figures.R stops on them.
+- 2026-12-08: "Harvey-type" framing dropped (it was manuscript text only; no code used it). Manuscript Table 8 compares the
+  1-h 100/500-yr with the 24-h 100/500-yr storms (per-watershed NOAA Atlas 14 depths 403-463 / 589-701 mm). Undeveloped run:
+  runoff cut 11.2/11.5% at 24 h (Monte Carlo 5% bound 0.7/0.5%), BR rank rho with 1-h 100-yr 0.98/0.97, 23/21 of 23 keep
+  their class, all 4 criteria pass; mean watershed BR +2.8/+3.4 pp vs 1-h 100-yr (Holm p < 0.001).
 - Summary pages for co-authors are built by `tools/summary_pages/` (see its README); output in
   `analysis/summary_pages/` (gitignored). Their narrative text reflects results as of 2026-12-08.
 
