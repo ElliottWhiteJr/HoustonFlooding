@@ -122,6 +122,11 @@ Real-run progress on the author's machine, study = hcfcd:
   contrasts, plus a cluster bootstrap over watersheds. The model assumes equal spread across storms (1-yr CI dips below 0),
   so manuscript Table 7 uses the bootstrap for means and the model for contrasts. Undeveloped run, 1-h storms: mean
   watershed BR 1.7/4.2/4.9 pp; 100- vs 1-yr +2.5 pp (Holm p < 0.001), 500- vs 100-yr +0.7 pp (p = 0.37); KS D 0.10-0.11.
+- 2026-12-08: equivalent 1-ft flooded area retired (it is runoff depth / 304.8 mm). `metrics_from()` now outputs runoff volume
+  (V_bau_Mm3, V_wrs_Mm3, V_avoided_Mm3; depth x valid-pixel area) instead of eq1ft_*; the equiv-1ft chunk is kept as the
+  justification (summary pages parse it). Manuscript Fig 6 = runoff cut and avoided volume maps. Undeveloped run: avoided
+  6.9/42.6/65.4 million m3 (1-h 1/100/500-yr) over 7,153 km2 of modelled land. Only results_hcfcd_watershed_pfds_zonal_undev
+  has been re-run; older result folders still carry eq1ft columns, and make_figures.R stops on them.
 - Summary pages for co-authors are built by `tools/summary_pages/` (see its README); output in
   `analysis/summary_pages/` (gitignored). Their narrative text reflects results as of 2026-12-08.
 

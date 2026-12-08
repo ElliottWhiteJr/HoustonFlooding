@@ -197,22 +197,29 @@ if (UNDEV) {   # upper-bound comparison: the paper's original scenario, which al
 tabs$t2 <- list(title = sprintf("Table 2. Existing and potential wetland cover and Opportunity for Restoration across the %d HCFCD watersheds.", nZ), df = t2d,
   note = t2note)
 
-# ------------------------------------------------------------------ Figure 6. equivalent 1-ft area maps
+# ------------------------------------------------------------------ Figure 6. runoff cut and avoided runoff volume
+# (replaces the equivalent 1-ft flooded area, which is runoff depth / 304.8 mm and so adds nothing to the runoff cut)
 e <- scn[scn$scenario == MAIN & scn$storm %in% ST, ]
-emax <- ceiling(max(c(e$eq1ft_bau_pct, e$eq1ft_wrs_pct)) / 5) * 5
-cut_pct <- sapply(ST, function(st) { x <- e[e$storm == st, ]; x$landscape_cut_pct[1] })
-figs$f6 <- list(file = PNG("fig06_equivalent_1ft_maps", 7.5, 5.6, {
-  layout(rbind(matrix(1:6, 2, byrow = TRUE), 7), heights = c(4, 4, 1)); par(oma = c(0, 2, 1.6, 0))
-  for (sn in c("bau", "wrs")) for (st in ST) {
-    par(mar = c(0.2, 0.2, 0.2, 0.2)); x <- e[e$storm == st, ]; v <- x[[paste0("eq1ft_", sn, "_pct")]][match(zones$zone, x$zone)]
-    choro(v, FLOOD, 0, emax); box(col = "grey40")
-    if (sn == "bau") mtext(SL[st], 3, line = 0.3, cex = 0.85)
-    if (st == ST[1]) mtext(c(bau = "Baseline (BAU)", wrs = "Wetland Restoration (WRS)")[sn], 2, line = 0.4, cex = 0.8)
-    if (sn == "wrs" && st == ST[1]) scalebar()
-  }
-  colorbar(FLOOD, "Low (0)", sprintf("High (%d)", emax), "Percent (%) flooded")
-}), caption = sprintf("Figure 6. Equivalent 1-ft flooded area across the %d HCFCD watersheds under BAU and WRS for the 1-, 100- and 500-year design storms. Across the region, WRS reduced the metric by %s%%, %s%% and %s%% (unit-mean). The metric is an equivalent flood-exposure index, not a spatially explicit inundation estimate.",
-  nZ, fmt(cut_pct[1]), fmt(cut_pct[2]), fmt(cut_pct[3])))
+if (!"V_avoided_Mm3" %in% names(e)) stop("01_scenarios.csv has no runoff volume columns: re-run the notebook (1-ft metric retired)")
+BLUES <- colorRampPalette(c("#f7fbff", "#c6dbef", "#6baed6", "#2171b5", "#08306b"))(100)
+cmax <- ceiling(max(e$runoff_cut_pct) / 5) * 5; vmax <- ceiling(max(e$V_avoided_Mm3) * 2) / 2
+tot <- sapply(ST, function(st) { x <- e[e$storm == st, ]; c(bau = sum(x$V_bau_Mm3), wrs = sum(x$V_wrs_Mm3), avoided = sum(x$V_avoided_Mm3)) })
+land_km2 <- with(e[e$storm == ST[2], ], sum(V_bau_Mm3 / Q_bau_mm * 1000))   # modelled land (valid pixels), km2
+dep <- tot / land_km2 * 1000                                                 # Mm3 / km2 -> mm (pixel-mean depth)
+cut_pct <- (tot["bau", ] - tot["wrs", ]) / tot["bau", ] * 100
+figs$f6 <- list(file = PNG("fig06_runoff_cut_volume_maps", 7.5, 6.0, {
+  layout(rbind(1:3, 4, 5:7, 8), heights = c(4, 1, 4, 1)); par(oma = c(0, 2, 1.6, 0))
+  for (st in ST) { par(mar = c(0.2, 0.2, 0.2, 0.2)); x <- e[e$storm == st, ]
+    choro(x$runoff_cut_pct[match(zones$zone, x$zone)], YLGN, 0, cmax); box(col = "grey40"); mtext(SL[st], 3, line = 0.3, cex = 0.85)
+    if (st == ST[1]) { mtext("Runoff cut", 2, line = 0.4, cex = 0.8); mtext("a.", 3, line = -1.3, adj = 0.03, font = 2) } }
+  colorbar(YLGN, "0", sprintf("%d", cmax), "Runoff cut, WRS vs BAU (%)")
+  for (st in ST) { par(mar = c(0.2, 0.2, 0.2, 0.2)); x <- e[e$storm == st, ]
+    choro(x$V_avoided_Mm3[match(zones$zone, x$zone)], BLUES, 0, vmax); box(col = "grey40")
+    if (st == ST[1]) { mtext("Avoided runoff volume", 2, line = 0.4, cex = 0.8); mtext("b.", 3, line = -1.3, adj = 0.03, font = 2); scalebar() } }
+  colorbar(BLUES, "0", format(vmax), "Avoided runoff volume (million m³)")
+}), caption = sprintf("Figure 6. Runoff reduction across the %d HCFCD watersheds for the 1-, 100- and 500-year design storms: (a) runoff cut, WRS relative to BAU (%%); (b) avoided runoff volume (million m³). Across the region, runoff fell from %s to %s, %s to %s and %s to %s million m³, a cut of %s%%, %s%% and %s%% (on average %s, %s and %s mm less runoff over the %s km² of modelled land). Volumes are runoff generated on each pixel, not routed flow or inundation. These maps replace the equivalent 1-ft flooded area used previously, which is runoff depth divided by 304.8 mm and so carries the same information as the runoff cut.",
+  nZ, fmt(tot["bau", 1]), fmt(tot["wrs", 1]), fmt(tot["bau", 2]), fmt(tot["wrs", 2]), fmt(tot["bau", 3]), fmt(tot["wrs", 3]),
+  fmt(cut_pct[1]), fmt(cut_pct[2]), fmt(cut_pct[3]), fmt(dep["avoided", 1]), fmt(dep["avoided", 2]), fmt(dep["avoided", 3]), fmt(land_km2, 0)))
 
 # ------------------------------------------------------------------ Figure 7. BR vs OR
 # Put each label right, left, above or below its point, whichever first clears all points and earlier labels.
