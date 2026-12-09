@@ -19,7 +19,8 @@ params:
   wet_cn_anchor: 8        # C-CAP class whose CNs bound the wetland range (8 = grassland/herbaceous; buyouts often leave grass)
   outdir: "results"
   huc12_codes: ""          # optional CSV (columns paper_name,huc12): select subwatersheds by HUC12 code
-  study: "paper15"         # "paper15" = the paper's 15 HUC12s; "hcfcd" = all HCFCD watersheds (the study region)
+  study: "paper15"         # "paper15" = the paper's 15 HUC12s; "hcfcd" = all HCFCD watersheds (the study region);
+                           # "hcfcd_upstream" = whole HUC12s overlapping HCFCD plus every HUC12 upstream of them (zone_level huc12)
   zone_level: "huc12"      # hcfcd only: "huc12" (HUC12s grouped by HCFCD watershed) or "watershed" (23 units)
   huc12_clip: true         # hcfcd + huc12: clip HUC12s to the HCFCD footprint
   min_overlap_km2: 2       # hcfcd + huc12: drop HUC12 boundary slivers smaller than this
@@ -632,6 +633,57 @@ fetch_huc12_in <- function(area, clip = TRUE, min_overlap_km2 = 2,
   st_write(ha, out, quiet = TRUE)
   ha
 }
+
+# HUC12 drainage network from the WBD ToHUC field, for the San Jacinto-Galveston Bay subregion (HUC4 1204) and the
+# Trinity subregion next to it (1203), whose delta units overlap the HCFCD edge. Kept with geometry so units upstream of
+# the study area can be added as zones (study = "hcfcd_upstream").
+fetch_huc12_network <- function(prefixes = c("1203", "1204"),
+                                out = file.path(DATA, sprintf("huc12_network_%s.gpkg", paste(prefixes, collapse = "_")))) {
+  dir.create(DATA, showWarnings = FALSE)
+  if (file.exists(out)) return(st_read(out, quiet = TRUE))
+  n <- do.call(rbind, lapply(prefixes, function(p)
+    arcgis_geojson(WBD_URL, sprintf("huc12 LIKE '%s%%'", p), "huc12,name,tohuc,areasqkm")))
+  n <- n[!duplicated(n$huc12), ]
+  cat(sprintf("HUC12 network: %d units in HUC4 %s; %d drain to a unit outside the list\n", nrow(n),
+              paste(prefixes, collapse = "/"), sum(!n$tohuc %in% n$huc12)))
+  st_write(n, out, quiet = TRUE)
+  n
+}
+
+# All HUC12s upstream of a seed set (following ToHUC backwards), restricted to codes starting with `within`.
+# The restriction matters: Trinity Bay and the bay-frontal units receive the whole Trinity basin (1203), which drains
+# to the bay, not through the HCFCD watersheds.
+huc12_upstream <- function(net_huc, net_to, seed, within = "1204") {
+  s <- seed
+  repeat {
+    nw <- setdiff(net_huc[net_to %in% s & startsWith(net_huc, within)], s)
+    if (!length(nw)) break
+    s <- c(s, nw)
+  }
+  setdiff(s, seed)
+}
+
+# Study area for study = "hcfcd_upstream": the whole (unclipped) HUC12s that overlap the HCFCD watersheds, plus every
+# HUC12 upstream of them within HUC4 1204 (Lake Conroe, Lake Creek, the East Fork San Jacinto, ...). Upstream units get
+# group "Upstream of <watershed>", after the HCFCD watershed they first drain into; in_hcfcd marks the HCFCD units.
+fetch_huc12_upstream <- function(area, net, min_overlap_km2 = 2) {
+  a <- fetch_huc12_in(area, clip = FALSE, min_overlap_km2 = min_overlap_km2)
+  up <- huc12_upstream(net$huc12, net$tohuc, a$huc12)
+  u <- st_transform(net[net$huc12 %in% up, ], 4326)
+  to <- setNames(net$tohuc, net$huc12)
+  first_in <- vapply(u$huc12, function(h) {
+    for (k in 1:200) { h <- to[[h]]; if (is.na(h) || !h %in% names(to)) return(NA_character_); if (h %in% a$huc12) return(h) }
+    NA_character_
+  }, "")
+  u$group <- paste("Upstream of", a$group[match(first_in, a$huc12)])
+  u$wbd_name <- u$name; u$name <- sprintf("%s (%s)", u$wbd_name, u$huc12)
+  u$overlap_km2 <- 0; u$in_hcfcd <- FALSE; a$in_hcfcd <- TRUE
+  keep <- c("huc12", "name", "areasqkm", "group", "overlap_km2", "wbd_name", "in_hcfcd")
+  out <- rbind(st_transform(a, 4326)[, keep], u[, keep])
+  cat(sprintf("Study area with upstream units: %d HUC12s overlapping HCFCD (%.0f km2, whole units) + %d upstream (%.0f km2)\n",
+              nrow(a), sum(a$areasqkm), nrow(u), sum(u$areasqkm)))
+  out
+}
 ```
 
 ## Land cover and wetland potential (NOAA C-CAP)
@@ -888,7 +940,12 @@ synthetic_inputs <- function(seed = 0, n = 240, Z = 6) {
        lulc96 = as.integer(ifelse(runif(N) < 0.15, sample(7:9, N, TRUE), lulc)),
        wetpot = as.integer(sample(0:9, N, TRUE)),
        soil = as.integer(sample(0:6, N, TRUE, prob = c(.05, .1, .2, .25, .2, .1, .1))), pixel_area = 900,
-       group = rep(c("Watershed A", "Watershed B"), each = Z / 2))
+       group = rep(c("Watershed A", "Watershed B"), each = Z / 2),
+       # illustrative drainage network: in each half, zone i drains to zone i + 1; the last one to an outlet
+       huc12 = sprintf("SYN%04d", seq_len(Z)),
+       net_to = setNames(ifelse(seq_len(Z) %% (Z / 2) == 0, "OUTLET", sprintf("SYN%04d", seq_len(Z) + 1)),
+                         sprintf("SYN%04d", seq_len(Z))),
+       in_hcfcd = rep(TRUE, Z))
 }
 
 SYNTH_CN <- local({
@@ -908,10 +965,13 @@ SYNTH_CN <- local({
 
 ```{r inputs}
 if (real) {
-  ws <- NULL; group <- NULL
-  if (params$study == "hcfcd") {
+  ws <- NULL; group <- NULL; huc_net <- NULL
+  if (params$study == "hcfcd_upstream" && params$zone_level != "huc12") stop("study = hcfcd_upstream needs zone_level = huc12")
+  if (params$study %in% c("hcfcd", "hcfcd_upstream")) {
     ws <- fetch_hcfcd_watersheds(local_file = params$hcfcd_file)
-    gdf <- if (params$zone_level == "watershed") ws else
+    if (params$zone_level == "huc12") huc_net <- fetch_huc12_network()
+    gdf <- if (params$zone_level == "watershed") ws else if (params$study == "hcfcd_upstream")
+      fetch_huc12_upstream(ws, huc_net, min_overlap_km2 = params$min_overlap_km2) else
       fetch_huc12_in(ws, clip = isTRUE(params$huc12_clip), min_overlap_km2 = params$min_overlap_km2)
   } else {
     # If fetch_huc12() reports a name it cannot find, it prints WBD candidates. Either add an alias here,
@@ -923,12 +983,16 @@ if (real) {
     gdf <- fetch_huc12(codes = codes)
   }
   gdf <- gdf[order(gdf$name), ]
-  if (params$study == "hcfcd" && params$zone_level != "watershed") group <- gdf$group
+  if (params$study %in% c("hcfcd", "hcfcd_upstream") && params$zone_level != "watershed") group <- gdf$group
   grid <- master_grid(gdf)
   v <- function(r, fill) { x <- as.integer(values(r, mat = FALSE)); x[is.na(x)] <- fill; x }
   inp <- list(zones = v(zones_raster(gdf, grid), 0L), names = gdf$name, lulc21 = v(grid, -1L),
               lulc96 = v(landcover(1996, grid), -1L), wetpot = v(wetland_potential(grid, params$wetpot_file), 0L),
               soil = v(hsg_raster(gdf, grid), 0L), pixel_area = prod(res(grid)), group = group)
+  if (!is.null(huc_net)) {   # drainage network for the downstream cascade (section 5b)
+    inp$huc12 <- gdf$huc12; inp$net_to <- setNames(huc_net$tohuc, huc_net$huc12)
+    inp$in_hcfcd <- if ("in_hcfcd" %in% names(gdf)) gdf$in_hcfcd else rep(TRUE, nrow(gdf))
+  }
   storms <- PAPER_STORMS
   if (params$rain == "pfds") {
     cen <- st_coordinates(st_centroid(st_union(gdf)))
@@ -1164,6 +1228,102 @@ if (!is.null(hind)) {
   barplot(h$loss_pp, names.arg = h$zone, horiz = TRUE, las = 1, cex.names = .7, col = "grey40",
           xlab = paste0("Retention lost since 1996 (percentage points), storm ", storm_focus),
           main = if (Z > top_n) sprintf("%d largest losses of %d zones", top_n, Z) else "")
+}
+```
+
+## Downstream cascade of upstream storage loss (1996-2021)
+
+How much additional runoff does a downstream unit receive because the units upstream of it lost storage between 1996 and
+2021? Each HUC12 is linked to the next one downstream by the WBD ToHUC field (followed through units outside the study area
+when needed). For each unit, the extra runoff generated by its own land-cover change (2021 minus 1996 land cover, same soils
+and storm) is passed, unchanged, to every unit downstream of it.
+
+This is a **volume upper bound, not a flood simulation**. Channel, floodplain and reservoir storage (Addicks, Barker, Lake
+Conroe, Lake Houston), detention, timing and losses on the way are all ignored. The added volume can only shrink on the way
+downstream, and peaks usually shrink more than volumes. Results are reported three ways:
+
+- **Added volume received from upstream** (million m³).
+- **The same volume as a share of the receiving unit's own 2021 runoff.**
+- **The same volume as a depth over the receiving unit's land.**
+
+The part of each unit's extra runoff that comes from wetlands lost since 1996 is reported separately. The split is exact,
+because pixels do not interact.
+
+```{r cascade-fn}
+# Downstream study-area zone of each zone: follow ToHUC through the network (also through units outside the study area)
+# until a study-area unit is reached. NA = the water leaves the study area (bay, Gulf, or a unit not modelled).
+downstream_zone <- function(huc, net_to) {
+  vapply(seq_along(huc), function(i) {
+    h <- huc[i]; seen <- h
+    repeat {
+      h <- unname(net_to[h])
+      if (length(h) != 1 || is.na(h) || !nzchar(h) || h %in% seen) return(NA_integer_)
+      j <- match(h, huc); if (!is.na(j)) return(j)
+      seen <- c(seen, h)
+    }
+  }, 1L)
+}
+# paths[[k]] = study-area zones downstream of zone k, nearest first (cycles in the network are cut)
+downstream_paths <- function(dn) lapply(seq_along(dn), function(k) {
+  p <- integer(); j <- dn[k]
+  while (!is.na(j) && j != k && !(j %in% p)) { p <- c(p, j); j <- dn[j] }
+  p
+})
+
+a_cascade <- function(l96, l21, zones, soil, names, huc, net_to, cn, storms, group = NULL, in_area = NULL) {
+  Z <- length(names); ok <- l96 >= 0 & l21 >= 0
+  c96 <- count_table(zones, ifelse(ok, l96, -1L), soil, Z); c21 <- count_table(zones, ifelse(ok, l21, -1L), soil, Z)
+  wl <- ok & l96 %in% WETLAND & !(l21 %in% WETLAND)                  # pixels that were wetland in 1996 and are not now
+  w96 <- count_table(zones, ifelse(wl, l96, -1L), soil, Z); w21 <- count_table(zones, ifelse(wl, l21, -1L), soil, Z)
+  dn <- downstream_zone(huc, net_to); paths <- downstream_paths(dn)
+  anc <- lapply(seq_len(Z), function(j) which(vapply(paths, function(p) j %in% p, TRUE)))   # zones upstream of j
+  land_km2 <- apply(c21, 1, sum) * PIXEL_AREA / 1e6
+  sumv <- function(x) vapply(anc, function(a) sum(x[a]), 0)
+  zr <- list(); pr <- list()
+  for (st in names(storms)) {
+    m <- metrics(c21, c96, cn, storms[[st]])                          # "BAU" slot = 2021, "WRS" slot = 1996
+    mw <- metrics(w21, w96, cn, storms[[st]])
+    dV <- m$V_bau_Mm3 - m$V_wrs_Mm3; dVw <- mw$V_bau_Mm3 - mw$V_wrs_Mm3; U <- sumv(dV)
+    zr[[st]] <- data.frame(zone = names, huc12 = huc, group = if (is.null(group)) NA else group,
+      in_study_core = if (is.null(in_area)) TRUE else in_area, storm = st,
+      downstream = ifelse(is.na(dn), "(leaves the study area)", names[pmax(dn, 1)]),
+      n_upstream_units = lengths(anc), upstream_land_km2 = sumv(land_km2), land_km2 = land_km2,
+      V1996_Mm3 = m$V_wrs_Mm3, V2021_Mm3 = m$V_bau_Mm3,
+      dV_local_Mm3 = dV, dV_local_pct = dV / pmax(m$V_wrs_Mm3, 1e-12) * 100, dV_local_wetland_loss_Mm3 = dVw,
+      dV_from_upstream_Mm3 = U,
+      dV_from_upstream_pct_of_local = U / pmax(m$V_bau_Mm3, 1e-12) * 100,      # vs the unit's own 2021 runoff
+      dV_from_upstream_mm = U / pmax(land_km2, 1e-9) * 1000,                   # million m3 per km2 = m
+      dV_from_upstream_wetland_loss_Mm3 = sumv(dVw),
+      dV_at_outlet_Mm3 = dV + U,
+      dV_at_outlet_pct = (dV + U) / pmax(m$V_wrs_Mm3 + sumv(m$V_wrs_Mm3), 1e-12) * 100,   # vs 1996 runoff of all it drains
+      share_from_upstream_pct = pmax(U, 0) / pmax(pmax(U, 0) + pmax(dV, 0), 1e-12) * 100)
+    pr[[st]] <- do.call(rbind, lapply(seq_len(Z), function(k) if (length(paths[[k]])) data.frame(
+      storm = st, source = names[k], source_huc12 = huc[k], receiver = names[paths[[k]]],
+      receiver_huc12 = huc[paths[[k]]], steps = seq_along(paths[[k]]), dV_Mm3 = dV[k],
+      dV_wetland_loss_Mm3 = dVw[k], pct_of_receiver_runoff = dV[k] / pmax(m$V_bau_Mm3[paths[[k]]], 1e-12) * 100,
+      mm_over_receiver = dV[k] / pmax(land_km2[paths[[k]]], 1e-9) * 1000)))
+  }
+  list(zones = do.call(rbind, zr), pairs = do.call(rbind, pr), downstream = dn)
+}
+```
+
+```{r cascade}
+casc <- if (!is.null(inp$lulc96) && !is.null(inp$huc12) && !is.null(inp$net_to))
+  a_cascade(clean_lulc(inp$lulc96), lulc, zones, soil, zone_names, inp$huc12, inp$net_to, cn, storms,
+            inp$group, inp$in_hcfcd) else NULL
+if (is.null(casc)) {
+  cat("No drainage network for these zones (needs zone_level = huc12), so the downstream cascade is skipped.\n")
+} else {
+  cz <- casc$zones[casc$zones$storm == storm_focus, ]
+  cat(sprintf(paste0("Storm %s: land-cover change since 1996 adds %.1f million m3 of runoff across %d units (%.1f%%); ",
+                     "%.1f million m3 of it comes from wetland loss. %d units receive water from upstream units.\n"),
+              storm_focus, sum(cz$dV_local_Mm3), Z, sum(cz$dV_local_Mm3) / sum(cz$V1996_Mm3) * 100,
+              sum(cz$dV_local_wetland_loss_Mm3), sum(cz$n_upstream_units > 0)))
+  top <- head(cz[order(-cz$dV_from_upstream_mm), ], min(top_n, 15))
+  knitr::kable(top[, c("zone", "n_upstream_units", "upstream_land_km2", "dV_local_pct", "dV_from_upstream_Mm3",
+                       "dV_from_upstream_pct_of_local", "dV_from_upstream_mm", "share_from_upstream_pct")],
+               digits = 1, row.names = FALSE,
+               caption = sprintf("Units receiving the most added runoff from upstream (depth over their own land), storm %s", storm_focus))
 }
 ```
 
@@ -2081,6 +2241,7 @@ jsonlite::write_json(list(mode = params$mode, synthetic = !real, study = params$
 w(cov, "00_coverage.csv"); w(scn_df, "01_scenarios.csv")
 w(dec_full, "02_decomposition_full.csv"); w(dec_und, "02_decomposition_undeveloped.csv"); w(cn_change, "22_cn_before_after.csv")
 if (!is.null(hind)) w(hind, "03_hindcast_1996_2021.csv")
+if (!is.null(casc)) { w(casc$zones, "23_cascade_zones.csv"); w(casc$pairs, "23_cascade_pairs.csv") }
 if (exists("zone_depths")) w(zone_depths, "12_zone_depths_pfds.csv")
 if (exists("lc_tr")) {
   w(lc_tr, "13_landcover_transitions.csv")
