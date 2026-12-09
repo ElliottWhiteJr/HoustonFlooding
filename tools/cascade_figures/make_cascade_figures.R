@@ -15,6 +15,7 @@ ST <- "1h_100yr"; STL <- c(`1h_1yr` = "1-h 1-yr", `1h_100yr` = "1-h 100-yr", `1h
                            `24h_100yr` = "24-h 100-yr", `24h_500yr` = "24-h 500-yr")
 MAIN_STEM <- 20      # units with at least this many units upstream carry a main river (San Jacinto, Ship Channel)
 SMALL_LAND <- 25     # km2: bay- and Gulf-frontal units with this little land are receiving waters, not communities
+BAY_WATER <- 30      # % open water: main-stem-sized units this wet are Galveston Bay or Gulf frontal units (receiving waters)
 short <- function(z) sub(" \\(([0-9]{12})\\)$", "", z)
 fmt <- function(x, d = 1) formatC(x, format = "f", digits = d, big.mark = ",")
 PNG <- function(name, w, h, code) {
@@ -27,7 +28,11 @@ load_run <- function(dir) {
   if (isTRUE(info$synthetic)) stop("synthetic (self-test) results: ", dir)
   if (!file.exists(file.path(dir, "23_cascade_zones.csv"))) stop("no 23_cascade_zones.csv in ", dir, " (needs zone_level = huc12)")
   z <- read.csv(file.path(dir, "23_cascade_zones.csv"), stringsAsFactors = FALSE)
-  z$type <- ifelse(z$land_km2 < SMALL_LAND, "bay/Gulf frontal", ifelse(z$n_upstream_units >= MAIN_STEM, "main stem", "tributary"))
+  cov <- read.csv(file.path(dir, "00_coverage.csv")); ow <- cov$open_water_pct[match(z$zone, cov$zone)]
+  # receiving waters: units with little land, or mostly-water units that the WBD routes the whole basin through
+  # (units named for a dam, reservoir or lake, e.g. Lake Houston at "San Jacinto Dam", are reservoirs on the main stem)
+  bay <- z$land_km2 < SMALL_LAND | (ow >= BAY_WATER & z$n_upstream_units >= MAIN_STEM & !grepl("Dam|Reservoir|Lake", z$zone))
+  z$type <- ifelse(bay, "bay/Gulf frontal", ifelse(z$n_upstream_units >= MAIN_STEM, "main stem", "tributary"))
   g <- st_read(file.path(dir, "17_zones.gpkg"), quiet = TRUE); names(g)[names(g) == "name"] <- "zone"
   list(info = info, z = z, p = read.csv(file.path(dir, "23_cascade_pairs.csv"), stringsAsFactors = FALSE),
        g = st_transform(g, 5070), ws = st_transform(st_read(file.path(dir, "17_hcfcd_watersheds.gpkg"), quiet = TRUE), 5070),
@@ -50,7 +55,8 @@ cascade_map <- function(run, col, br, title, legend_title, arrows = TRUE, main_s
   z <- run$z[run$z$storm == ST, ]; g <- run$g; g <- g[match(z$zone, g$zone), ]
   cl <- breaks_cls(z[[col]], br); cols <- pal_seq(length(br) - 1)[cl]
   cols[z$type == "bay/Gulf frontal"] <- "grey85"
-  plot(st_geometry(g), col = cols, border = "white", lwd = .3, main = "", reset = FALSE)
+  bb <- st_bbox(g); xl <- c(bb[["xmin"]], bb[["xmax"]] + 0.32 * (bb[["xmax"]] - bb[["xmin"]]))   # room for the legend
+  plot(st_geometry(g), col = cols, border = "white", lwd = .3, main = "", reset = FALSE, xlim = xl, ylim = bb[c(2, 4)])
   plot(st_geometry(run$ws), add = TRUE, border = "grey25", lwd = .8)
   if (arrows) {
     pt <- st_coordinates(st_point_on_surface(st_geometry(g)))
@@ -86,21 +92,23 @@ recv <- function(run, n = 15) {
   z <- run$z[run$z$storm == ST & run$z$type != "bay/Gulf frontal" & run$z$n_upstream_units > 0, ]
   head(z[order(-z$dV_at_outlet_Mm3), ], n)
 }
-PNG("figC4_top_receivers", 11, 6.4, {
+PNG("figC4_top_receivers", 12, 6.8, {
   runs <- c(list(core = core), if (!is.null(up)) list(up = up))
-  par(mfrow = c(1, length(runs)), mar = c(4, 17, 2.5, 1))
+  par(mfrow = c(1, length(runs)), mar = c(4.2, 16, 2.5, 2), oma = c(2.2, 0, 0, 0))
   for (nm in names(runs)) {
     r <- recv(runs[[nm]]); r <- r[nrow(r):1, ]
     if (nm == "up") r <- r[r$in_study_core, , drop = FALSE]
     m <- rbind(pmax(r$dV_local_Mm3, 0), pmax(r$dV_from_upstream_Mm3, 0))
-    bp <- barplot(m, horiz = TRUE, xlim = c(0, max(colSums(m)) * 1.14), names.arg = short(r$zone), las = 1, cex.names = .62, col = c("#fdae61", "#2c7bb6"),
-                  border = NA, xlab = "Added runoff volume since 1996 (million m³)",
-                  main = if (nm == "core") "(a) HCFCD watersheds only" else "(b) Including the area upstream of HCFCD",
+    bp <- barplot(m, horiz = TRUE, xlim = c(0, max(colSums(m)) * 1.18), names.arg = short(r$zone), las = 1, cex.names = .62, col = c("#fdae61", "#2c7bb6"),
+                  border = NA, xlab = "Added runoff volume (million m\u00b3)",
+                  main = if (nm == "core") "(a) HCFCD watersheds only" else "(b) With the upstream area",
                   cex.main = .95)
     text(colSums(m), bp, sprintf(" %s%%", fmt(r$dV_at_outlet_pct)), pos = 4, cex = .58, xpd = NA)
-    legend("bottomright", c("generated in the unit", "received from upstream"), fill = c("#fdae61", "#2c7bb6"),
-           border = NA, bty = "n", cex = .7)
   }
+  par(fig = c(0, 1, 0, 1), oma = c(0, 0, 0, 0), mar = c(0, 0, 0, 0), new = TRUE)
+  plot.new()
+  legend("bottom", c("generated in the unit", "received from upstream"), fill = c("#fdae61", "#2c7bb6"),
+         border = NA, bty = "n", cex = .8, horiz = TRUE)
 })
 
 # ------------------------------------------------------------------ watershed-to-watershed transfers

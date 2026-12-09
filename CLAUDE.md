@@ -146,6 +146,17 @@ Real-run progress on the author's machine, study = hcfcd:
 - 2026-12-09: literature comparison drafted in `manuscript/literature_comparison.md` (gitignored; Update 8 of the review
   document). 9 core studies plus 9 dropped rows; numbers come from search-result abstracts (journal sites were blocked) and
   are graded A/B/Q, so every citation must be checked against the full text before submission.
+- 2026-12-09: downstream cascade of land-cover change (section "Downstream cascade", `a_cascade()`; 23_cascade_zones.csv,
+  23_cascade_pairs.csv; HUC12 only). HUC12s are linked by WBD ToHUC (`fetch_huc12_network()`, HUC4 1203/1204); each unit's
+  added runoff V(2021 LC) - V(1996 LC) is passed unchanged to every downstream unit, a volume upper bound (no routing or
+  attenuation). `study = "hcfcd_upstream"` adds the 34 HUC12s upstream of HCFCD (whole units, upstream search within
+  1204). Runs: results_hcfcd_huc12_pfds_zonal_undev (socio) and results_hcfcd_upstream_huc12_pfds_zonal_undev. 1-h 100-yr:
+  +48.2 million m3 (+11.7%) in HCFCD, 25% from wetland loss; median receiving unit gets 67% of its added water from upstream,
+  San Jacinto main stem/Lake Houston/Buffalo 94-99%; Lake Houston outlet volume +18.4% (HCFCD only) / +11.2% (with upstream).
+  Figures and tables: `tools/cascade_figures/make_cascade_figures.R <core_dir> [upstream_dir]` -> analysis/cascade_figures/.
+  Bay/Gulf-frontal units (land < 25 km2, or >= 30% open water with >= 20 upstream units, except dams/reservoirs/lakes) are
+  receiving waters and are left out of the transfers. Write-up: manuscript/cascade_framing.md (gitignored). Open for the
+  authors: cascade as main framing or a section; routing the restoration scenario through it; routing models or gauges.
 - Next step on the review list: validation (USGS gauge runoff coefficients or HCFCD model output); ask the authors which.
 
 ## Decisions by the authors (2026-12-07)
