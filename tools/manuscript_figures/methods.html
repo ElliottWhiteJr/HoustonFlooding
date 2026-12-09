@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Methods Infographic</title>
+<style>
+:root{
+  --ink:#1b2430; --muted:#5a6573; --line:#d5dae0; --card:#ffffff; --bg:#f3f1ec;
+  --blue:#2f6fae; --wet:#3a78c2; --green:#2e9a4b; --pale:#e8f3e5; --bau:#7d7d7d;
+  --y1:#e69a12; --y100:#d81b60; --y500:#6a3d9a;
+  --hh:#fff3bf; --hl:#e9a07f; --lh:#c4473a; --ll:#660000; --accent:#0b4f8a;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.38 "Helvetica Neue",Arial,"Liberation Sans",sans-serif}
+.page{width:1632px;height:1056px;margin:0 auto;padding:18px 30px 10px;display:grid;grid-template-rows:auto auto 1fr auto;gap:9px}
+header{display:flex;align-items:flex-end;justify-content:space-between;border-bottom:3px solid var(--ink);padding-bottom:10px}
+header h1{margin:0;font-size:29px;letter-spacing:-.4px}
+header p{margin:4px 0 0;color:var(--muted);font-size:15px;max-width:1220px}
+.tag{font-size:13px;color:var(--muted);text-align:right;line-height:1.5;white-space:nowrap}
+.tag b{color:var(--ink)}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:26px;position:relative}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 15px 12px;position:relative;display:flex;flex-direction:column;gap:8px}
+.flow .card:not(:last-child)::after{content:"";position:absolute;right:-22px;top:50%;width:18px;height:18px;border-top:4px solid var(--ink);border-right:4px solid var(--ink);transform:translateY(-50%) rotate(45deg) scale(.8)}
+.num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--ink);color:#fff;font-weight:700;font-size:15px;margin-right:8px;flex:none}
+.card h2{margin:0;font-size:18px;display:flex;align-items:center}
+.card p,.card li{margin:0;font-size:12.8px}
+.card ul{margin:0;padding-left:17px}
+.card li{margin:2px 0}
+.muted{color:var(--muted)}
+.eq{font-family:"Times New Roman",Times,"Liberation Serif",serif;font-size:16px;background:#f6f7f9;border-radius:6px;padding:7px 9px;line-height:1.6}
+.eq i{font-style:italic}
+.pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700;color:#fff}
+.lower{display:grid;grid-template-columns:1.2fr 1.27fr 0.78fr;gap:16px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 15px}
+.panel h3{margin:0 0 8px;font-size:18px;display:flex;align-items:center;gap:8px}
+.panel h3 .bar{width:6px;height:20px;border-radius:3px;background:var(--accent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.mini{border-top:2px solid var(--line);padding-top:6px}
+.mini b{display:block;font-size:13.2px;margin-bottom:2px}
+.mini span{font-size:12px;color:#2d3643}
+.crit{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:13px}
+.crit .meter{flex:1;height:10px;background:#e3e6ea;border-radius:5px;overflow:hidden}
+.crit .meter i{display:block;height:100%;width:95%;background:var(--green)}
+.data{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.data span{font-size:12px;border:1px solid var(--line);border-radius:5px;padding:2px 7px;background:#fafbfc}
+footer{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:center;font-size:12px;color:var(--muted);border-top:1px solid #c9c4b8;padding-top:8px}
+footer b{color:var(--ink)}
+.outs{display:flex;gap:4px 16px;flex-wrap:wrap}
+svg text{font-family:"Helvetica Neue",Arial,"Liberation Sans",sans-serif}
+</style></head>
+<body><div class="page">
+
+<header>
+  <div>
+    <h1>How the analysis works: wetland restoration and runoff in the HCFCD watersheds</h1>
+    <p>How much could restoring wetlands on suitable land cut the runoff each storm produces? Where would it help most, how sure can we be, and who lives where the benefit falls?</p>
+  </div>
+  <div class="tag"><b>23</b> HCFCD watersheds · <b>7,354 km²</b><br><b>7.95 M</b> 30-m land pixels · <b>3</b> design storms<br><b>5.74 M</b> residents in <b>3,415</b> block groups</div>
+</header>
+
+<section class="flow">
+  <!-- 1 -->
+  <div class="card">
+    <h2><span class="num">1</span>Inputs on one grid</h2>
+    <svg viewBox="0 0 280 112" width="100%" height="112" aria-label="Four input layers stacked on a 30 m grid">
+      <g font-size="11" fill="#1b2430">
+        <g transform="translate(18,6)"><polygon points="0,18 70,0 140,18 70,36" fill="#b9d7a8" stroke="#fff"/><text x="150" y="22">Land cover</text></g>
+        <g transform="translate(18,30)"><polygon points="0,18 70,0 140,18 70,36" fill="#d9b38c" stroke="#fff"/><text x="150" y="22">Soil groups</text></g>
+        <g transform="translate(18,54)"><polygon points="0,18 70,0 140,18 70,36" fill="#8db8e0" stroke="#fff"/><text x="150" y="22">Wetland potential</text></g>
+        <g transform="translate(18,78)"><polygon points="0,18 70,0 140,18 70,36" fill="#c8c3e6" stroke="#fff"/><text x="150" y="22">Rainfall depth</text></g>
+      </g>
+    </svg>
+    <ul>
+      <li><b>Land cover:</b> NOAA C-CAP 2021 (and 1996-2016 for change)</li>
+      <li><b>Soils:</b> SSURGO hydrologic groups (B/D→B, C/D→C)</li>
+      <li><b>Wetland potential:</b> NOAA C-CAP potential layer</li>
+      <li><b>Rain:</b> NOAA Atlas 14, 1-h storms queried in each watershed: 1-yr 46-49, 100-yr 112-135, 500-yr 145-181 mm</li>
+    </ul>
+  </div>
+  <!-- 2 -->
+  <div class="card">
+    <h2><span class="num">2</span>Two land-cover scenarios</h2>
+    <svg viewBox="0 0 260 112" width="100%" height="112" id="scen" aria-label="BAU grid and WRS grid with converted cells"></svg>
+    <p><span class="pill" style="background:var(--bau)">BAU</span> today's land cover (C-CAP 2021).</p>
+    <p><span class="pill" style="background:var(--green)">WRS</span> pixels in wetland-potential classes 5-9 on <b>undeveloped land</b> become wetland (CN = 1). Developed land, existing wetland, shore and aquatic beds stay as they are.</p>
+    <p class="muted">Upper bound: the original scenario also converted developed land (59% of its conversions), cutting 100-yr runoff by 29.9% vs 9.2% here.</p>
+  </div>
+  <!-- 3 -->
+  <div class="card">
+    <h2><span class="num">3</span>Runoff on every pixel</h2>
+    <div class="eq"><i>S</i> = 25400 / CN − 254 &nbsp;(mm)<br><i>I<sub>a</sub></i> = 0.2 <i>S</i><br><i>Q</i> = (<i>P</i> − <i>I<sub>a</sub></i>)² / (<i>P</i> + 0.8 <i>S</i>) &nbsp;if <i>P</i> &gt; <i>I<sub>a</sub></i><br>Retention <i>R</i> = 1 − <i>Q</i> / <i>P</i></div>
+    <svg viewBox="0 0 260 92" width="100%" height="92" id="curve" aria-label="Retention against curve number for three storms"></svg>
+    <p class="muted">SCS curve-number method from InVEST UFRM, re-implemented. CN depends on land cover × soil group (OpenNSPECT table). Pixels don't interact, so results are exact sums over counts of zone × land cover × soil.</p>
+  </div>
+  <!-- 4 -->
+  <div class="card">
+    <h2><span class="num">4</span>Opportunity and benefit</h2>
+    <div class="eq"><b style="font-family:Arial">OR</b> = %wetland<sub>WRS</sub> − %wetland<sub>BAU</sub><br><b style="font-family:Arial">BR</b> = mean <i>R</i><sub>WRS</sub> − mean <i>R</i><sub>BAU</sub></div>
+    <svg viewBox="0 0 260 96" width="100%" height="96" aria-label="Bars of wetland share and retention for BAU and WRS">
+      <g font-size="11" fill="#1b2430">
+        <text x="0" y="12" font-weight="700">Wetland share</text>
+        <rect x="0" y="18" width="40" height="14" fill="#7d7d7d"/><rect x="40" y="18" width="110" height="14" fill="#2e9a4b"/>
+        <text x="156" y="29">OR, in pp</text>
+        <text x="0" y="56" font-weight="700">Mean retention</text>
+        <rect x="0" y="62" width="120" height="14" fill="#7d7d7d"/><rect x="120" y="62" width="40" height="14" fill="#2e9a4b"/>
+        <text x="166" y="73">BR, in pp</text>
+        <text x="0" y="93" fill="#5a6573">% of land with soil data; open water excluded</text>
+      </g>
+    </svg>
+    <p>Each watershed gets both numbers for each storm. We also report the <b>runoff cut</b> and <b>avoided runoff volume</b>.</p>
+  </div>
+  <!-- 5 -->
+  <div class="card">
+    <h2><span class="num">5</span>Prioritize</h2>
+    <svg viewBox="0 0 260 128" width="100%" height="128" aria-label="Two by two priority matrix of OR and BR">
+      <g font-size="11.5">
+        <rect x="46" y="6" width="96" height="52" fill="#e9a07f" stroke="#fff" stroke-width="2"/>
+        <rect x="142" y="6" width="96" height="52" fill="#fff3bf" stroke="#fff" stroke-width="2"/>
+        <rect x="46" y="58" width="96" height="52" fill="#660000" stroke="#fff" stroke-width="2"/>
+        <rect x="142" y="58" width="96" height="52" fill="#c4473a" stroke="#fff" stroke-width="2"/>
+        <text x="94" y="30" text-anchor="middle" font-weight="700">HL</text><text x="94" y="45" text-anchor="middle" font-size="10">high OR, low BR</text>
+        <text x="190" y="30" text-anchor="middle" font-weight="700">HH</text><text x="190" y="45" text-anchor="middle" font-size="10">top priority</text>
+        <text x="94" y="82" text-anchor="middle" font-weight="700" fill="#fff">LL</text><text x="94" y="97" text-anchor="middle" font-size="10" fill="#fff">low, low</text>
+        <text x="190" y="82" text-anchor="middle" font-weight="700" fill="#fff">LH</text><text x="190" y="97" text-anchor="middle" font-size="10" fill="#fff">low OR, high BR</text>
+        <text x="142" y="124" text-anchor="middle" fill="#1b2430">← Benefit (BR) vs median →</text>
+        <text x="14" y="58" text-anchor="middle" fill="#1b2430" transform="rotate(-90 14 58)">Opportunity (OR)</text>
+      </g>
+    </svg>
+    <p>Watersheds are split at the median OR and the median BR. HH watersheds have both plenty of restorable land and a large retention gain.</p>
+    <p class="muted">Repeated for each storm; no class changes between storms. Class probabilities (Monte Carlo, leave-one-out; Table 9) and BR per unit OR (Fig 7b).</p>
+  </div>
+</section>
+
+<section class="lower">
+  <div class="panel">
+    <h3><span class="bar"></span>How sure are we? Robustness checks</h3>
+    <div class="grid2">
+      <div class="mini"><b>Curve-number uncertainty (Monte Carlo)</b><span>1,000 draws. Non-wetland CNs shift ±10% by class; wetland CNs move part of the way toward grassland (as buyout lots often are). BAU and WRS share each draw. <b>Reported as 5-95% ranges, not pixel p-values (Table 7).</b></span></div>
+      <div class="mini"><b>One-at-a-time sensitivity</b><span>Changes one choice at a time: dual soil groups, CN ±20%, initial abstraction, wet/dry antecedent conditions, wetland CN. <b>Wetland CN range (Table 6): 100-yr runoff cut 9.2% at CN = 1, 8.7% halfway to grassland, 0.9% grass-like.</b></span></div>
+      <div class="mini"><b>Scenario variants</b><span>Full conversion including developed land (upper bound), 10-75% restoration gradients, stricter potential classes, a 1996→2021 hindcast, and a breakdown of which land classes were converted.</span></div>
+      <div class="mini"><b>Rainfall and spatial units</b><span>Watershed-specific vs single-point depths, 24-h storms, and HUC12 vs HCFCD watershed units.</span></div>
+    </div>
+    <div class="crit" style="margin-top:14px"><b style="white-space:nowrap">Pre-specified criteria</b><div class="meter"><i></i></div><b style="white-space:nowrap">19 of 20 pass</b></div><p class="muted" style="margin:4px 0 0;font-size:12px">Sign of effect (P(runoff reduced) ≥ 0.95), rank stability (Spearman ρ ≥ 0.8 across Monte Carlo draws and variants) and class stability (≥ 70% of watersheds keep their class under tercile thresholds), for each of 5 storms. The miss: class stability 0.696 at the 1-h 1-yr storm.</p>
+  </div>
+
+  <div class="panel">
+    <h3><span class="bar" style="background:var(--y100)"></span>Who benefits? Community-scale analysis</h3>
+    <div style="display:grid;grid-template-columns:250px 1fr;gap:16px;align-items:start">
+      <svg viewBox="0 0 250 150" width="250" height="150" id="bg" aria-label="Block group outlines over the pixel grid"></svg>
+      <div>
+        <p style="margin:0 0 6px;font-size:13.2px">Census block groups are rasterized onto the same 30-m grid, so each block group's <b>local gain</b> comes from its own pixels. Its <b>watershed gain</b> is the gain of the watershed it lies in, the shared view of benefit.</p>
+        <div class="data"><span>ACS 2018-2022: population, race/ethnicity, income, tenure</span><span>CDC/ATSDR SVI 2022 (Texas)</span><span>OpenFEMA NFIP claims (98% located)</span><span>HCFCD-owned lots (HCAD): 5,272 buyout lots</span></div>
+      </div>
+    </div>
+    <div class="grid4" style="margin-top:8px">
+      <div class="mini"><b>Who benefits</b><span>Population-weighted gain by SVI and income quintile and by race/ethnicity, plus a concentration index with bootstrap ranges.</span></div>
+      <div class="mini"><b>Targeting overlap</b><span>Is the HH watershed population more vulnerable than the median? Maps hydrologic priority against SVI.</span></div>
+      <div class="mini"><b>Flood exposure context</b><span>NFIP claims per household where local gains are largest.</span></div>
+      <div class="mini"><b>Buyout linkage</b><span>What land cover bought-out lots now have, and whether the WRS would restore them.</span></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3><span class="bar" style="background:var(--green)"></span>Where does it go? Downstream cascade</h3>
+    <div style="display:grid;gap:8px">
+      <div class="mini"><b>Drainage network</b><span>HUC12s linked downstream by the USGS WBD <i>ToHUC</i> field, plus a run with the 34 HUC12s upstream on the San Jacinto.</span></div>
+      <div class="mini"><b>Storage lost since 1996, and restoration</b><span>Runoff added by 1996-2021 land-cover change, and runoff restoration would avoid, each passed <strong>unchanged</strong> to every unit downstream.</span></div>
+      <div class="mini"><b>An upper bound on volume</b><span>No channel, floodplain or reservoir storage, no timing: not peaks, depths or flooded area (Fig 14-16, Table 11).</span></div>
+    </div>
+  </div>
+</section>
+
+
+<footer>
+  <b>Outputs</b>
+  <div class="outs">
+    <span><b>Table 1-2</b> data, wetland shares and OR</span><span><b>Fig 2-3</b> wetlands, land-cover change</span><span><b>Fig 4-6</b> retention, distributions, runoff cut</span>
+    <span><b>Fig 7-8</b> BR vs OR, priority maps</span><span><b>Table 6-10</b> robustness, CNs</span><span><b>Table 3-5</b> community data, profile, concentration</span><span><b>Fig 9-13</b> community maps, who benefits, social priority</span><span><b>Fig 14-16, Table 11</b> downstream cascade</span>
+    <span>Code: analysis/wetland_robustness.Rmd (hcfcd, watershed, pfds_zonal, WRS_undeveloped)</span>
+  </div>
+</footer>
+</div>
+
+<script>
+// Scenario grids: same random pattern, potential cells turn to wetland in the WRS.
+(function(){
+  const s=document.getElementById('scen'), n=8, c=11, cols={dev:'#e5958e',ag:'#f0c27e',for:'#4f9a63',wet:'#3a78c2'};
+  let seed=7; const r=()=>((seed=(seed*16807)%2147483647)/2147483647);
+  const cells=[]; for(let i=0;i<n*n;i++){const u=r(); cells.push({t:u<.34?'dev':u<.62?'ag':u<.85?'for':'wet', pot:r()<.5});}
+  let h='';
+  [[6,'BAU',false],[150,'WRS',true]].forEach(([x0,lab,w])=>{
+    h+=`<text x="${x0+n*c/2}" y="11" text-anchor="middle" font-size="12" font-weight="700" fill="${w?'#2e9a4b':'#7d7d7d'}">${lab}</text>`;
+    cells.forEach((q,i)=>{const t=(w&&q.pot&&q.t!=='dev')?'wet':q.t; const x=x0+(i%n)*c, y=18+Math.floor(i/n)*c;
+      h+=`<rect x="${x}" y="${y}" width="${c-1}" height="${c-1}" fill="${cols[t]}"${(w&&t==='wet'&&q.t!=='wet')?' stroke="#0b2f5c" stroke-width="1"':''}/>`;});
+  });
+  h+=`<path d="M104 58 h36" stroke="#1b2430" stroke-width="2.5" marker-end="url(#ar)"/><defs><marker id="ar" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1b2430"/></marker></defs>`;
+  const lg=[['dev','Developed'],['ag','Farm/grass'],['for','Forest'],['wet','Wetland']];
+  h+=lg.map(([k,l],j)=>`<rect x="${6+j*66}" y="112" width="9" height="9" fill="${cols[k]}"/><text x="${18+j*66}" y="120" font-size="9.5" fill="#1b2430">${l}</text>`).join('');
+  s.setAttribute('viewBox','0 0 260 128'); s.setAttribute('height','128'); s.innerHTML=h;
+})();
+// Retention vs CN for the three median 1-h depths.
+(function(){
+  const s=document.getElementById('curve'), W=260,H=92, L=34,B=74,T=6,Rr=250;
+  const X=cn=>L+(cn-1)/97*(Rr-L), Y=v=>B-(B-T)*v;
+  const R=(cn,P)=>{const S=25400/cn-254, Ia=.2*S; if(P<=Ia) return 1; return 1-((P-Ia)**2/(P+.8*S))/P;};
+  let h=`<line x1="${L}" y1="${B}" x2="${Rr}" y2="${B}" stroke="#999"/><line x1="${L}" y1="${T}" x2="${L}" y2="${B}" stroke="#999"/>`;
+  h+=`<text x="${L-4}" y="${T+8}" font-size="9.5" text-anchor="end">1</text><text x="${L-4}" y="${B}" font-size="9.5" text-anchor="end">0</text>`;
+  h+=`<text x="10" y="${(B+T)/2}" font-size="9.5" transform="rotate(-90 10 ${(B+T)/2})" text-anchor="middle">R</text>`;
+  [1,98].forEach(v=>h+=`<text x="${X(v)}" y="${B+12}" font-size="9.5" text-anchor="middle">${v}</text>`);
+  h+=`<text x="${(L+Rr)/2}" y="${H}" font-size="9.5" text-anchor="middle">Curve number (wetland = 1 → retains all)</text>`;
+  [[48,'#e69a12','1-yr'],[125,'#d81b60','100-yr'],[165,'#6a3d9a','500-yr']].forEach(([P,col,lab],k)=>{
+    let d=''; for(let cn=1;cn<=98;cn+=1) d+=(cn===1?'M':'L')+X(cn).toFixed(1)+' '+Y(R(cn,P)).toFixed(1);
+    h+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="2"/>`;
+    h+=`<line x1="${L+10}" y1="${B-34+k*11}" x2="${L+24}" y2="${B-34+k*11}" stroke="${col}" stroke-width="2"/><text x="${L+28}" y="${B-31+k*11}" font-size="9.5" fill="${col}">${lab} (${P} mm)</text>`;
+  });
+  s.innerHTML=h;
+})();
+// Block groups over the pixel grid.
+(function(){
+  const s=document.getElementById('bg'); let h=''; let seed=11; const r=()=>((seed=(seed*16807)%2147483647)/2147483647);
+  const pal=['#f7fcb9','#d9f0a3','#addd8e','#78c679','#31a354','#006837'];
+  for(let i=0;i<18;i++)for(let j=0;j<11;j++){const g=Math.min(5,Math.floor(r()*r()*9)); h+=`<rect x="${8+i*13}" y="${6+j*12.5}" width="12.4" height="11.9" fill="${pal[g]}"/>`;}
+  h+=`<g fill="none" stroke="#c0392b" stroke-width="2.4" stroke-linejoin="round">
+       <path d="M8 6 L120 6 L106 70 L8 82 Z"/><path d="M120 6 L242 6 L242 60 L160 78 L106 70 Z"/>
+       <path d="M8 82 L106 70 L160 78 L150 143 L8 143 Z"/><path d="M160 78 L242 60 L242 143 L150 143 Z"/></g>`;
+  h+=`<g font-size="10.5" font-weight="700">${[[44,40,1],[176,38,2],[56,114,3],[192,110,4]].map(([x,y,k])=>`<rect x="${x-3}" y="${y-11}" width="36" height="15" rx="3" fill="#fff" opacity=".9"/><text x="${x}" y="${y}" fill="#1b2430">BG ${k}</text>`).join("")}</g>`;
+  s.innerHTML=h;
+})();
+</script>
+</body></html>
