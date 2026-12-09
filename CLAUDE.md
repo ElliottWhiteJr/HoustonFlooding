@@ -141,8 +141,11 @@ Real-run progress on the author's machine, study = hcfcd:
   (pasture 34%, evergreen forest 20%), mean CN 71.1 -> 1 (34.9 halfway, 68.7 grassland-like); soils A/B/C/D 6/18/41/35%.
 - Summary pages for co-authors are built by `tools/summary_pages/` (see its README); output in
   `analysis/summary_pages/` (gitignored). Their narrative text reflects results as of 2026-12-08.
-- The reviewer-response document lives in `manuscript/review_vs_reviewer_feedback.md` (gitignored; Updates 1-7 so far);
+- The reviewer-response document lives in `manuscript/review_vs_reviewer_feedback.md` (gitignored; Updates 1-8 so far);
   build its HTML/PDF with `tools/review_doc/build.sh manuscript/review_vs_reviewer_feedback.md`.
+- 2026-12-09: literature comparison drafted in `manuscript/literature_comparison.md` (gitignored; Update 8 of the review
+  document). 9 core studies plus 9 dropped rows; numbers come from search-result abstracts (journal sites were blocked) and
+  are graded A/B/Q, so every citation must be checked against the full text before submission.
 - Next step on the review list: validation (USGS gauge runoff coefficients or HCFCD model output); ask the authors which.
 
 ## Decisions by the authors (2026-12-07)
