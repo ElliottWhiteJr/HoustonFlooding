@@ -1388,6 +1388,38 @@ if (!is.null(casc_rest)) {
 }
 ```
 
+The cascade numbers above assume wetlands have CN = 1, the table value. As elsewhere in the paper, the wetland CN range is
+reported by moving every wetland class, existing and restored, a fraction f of the way to grassland. Both cascades are
+recomputed at each f, because lost wetlands then held less water too. f = 0 reproduces the numbers above.
+
+```{r cascade-cn-range}
+casc_range <- NULL
+if (!is.null(casc_rest)) {
+  rr <- list()
+  for (f in c(0, 0.5, 1)) {
+    cn_f <- wetland_cn(cn, f, as.integer(params$wet_cn_anchor))
+    lz <- if (f == 0) casc$zones else
+      a_cascade(clean_lulc(inp$lulc96), lulc, zones, soil, zone_names, inp$huc12, inp$net_to, cn_f, storms, inp$group, inp$in_hcfcd)$zones
+    rz <- if (f == 0) casc_rest$zones else
+      a_cascade_restoration(lulc, scen[[MAIN]], zones, soil, zone_names, inp$huc12, inp$net_to, cn_f, storms,
+                            inp$group, inp$in_hcfcd, MAIN, lz)$zones
+    k <- match(paste(rz$zone, rz$storm), paste(lz$zone, lz$storm))
+    rr[[length(rr) + 1]] <- data.frame(zone = rz$zone, huc12 = rz$huc12, in_study_core = rz$in_study_core, storm = rz$storm,
+      f_to_anchor = f, n_upstream_units = rz$n_upstream_units,
+      added_local_Mm3 = lz$dV_local_Mm3[k], added_at_outlet_Mm3 = lz$dV_at_outlet_Mm3[k], added_at_outlet_pct = lz$dV_at_outlet_pct[k],
+      added_share_from_upstream_pct = lz$share_from_upstream_pct[k],
+      avoided_local_Mm3 = rz$avoided_local_Mm3, avoided_at_outlet_Mm3 = rz$avoided_at_outlet_Mm3,
+      avoided_at_outlet_pct = rz$avoided_at_outlet_pct, offset_of_added_pct = rz$offset_of_added_pct,
+      net_vs_1996_at_outlet_pct = rz$net_vs_1996_at_outlet_pct)
+  }
+  casc_range <- do.call(rbind, rr)
+  cg <- aggregate(cbind(added_local_Mm3, avoided_local_Mm3) ~ storm + f_to_anchor, casc_range, sum)
+  cg$avoided_as_pct_of_added <- cg$avoided_local_Mm3 / cg$added_local_Mm3 * 100
+  knitr::kable(cg[order(match(cg$storm, names(storms)), cg$f_to_anchor), ], digits = 1, row.names = FALSE,
+               caption = "Cascade totals across the wetland CN range (f = fraction of the way to grassland CN)")
+}
+```
+
 ## Land-cover change across C-CAP releases
 
 Every C-CAP regional release in the record (1996, 2001, 2006, 2010, 2016, 2021) is read on the same 30 m grid and grouped into nine classes; forests (9-11), wetlands (13-18), barren land (19-20) and water with aquatic beds (21-23) are merged so that the diagram stays legible. Panel A follows all pixels in the study area, so unchanged land dominates; panel B follows only pixels whose group changed at least once, which shows where change went. The 2021 file is NOAA's December 2024 re-issue while the earlier years come from the 2020 release, so part of the 2016-2021 change may come from reclassification rather than land-use change.
@@ -2304,6 +2336,7 @@ w(dec_full, "02_decomposition_full.csv"); w(dec_und, "02_decomposition_undevelop
 if (!is.null(hind)) w(hind, "03_hindcast_1996_2021.csv")
 if (!is.null(casc)) { w(casc$zones, "23_cascade_zones.csv"); w(casc$pairs, "23_cascade_pairs.csv") }
 if (!is.null(casc_rest)) { w(casc_rest$zones, "24_cascade_restoration_zones.csv"); w(casc_rest$pairs, "24_cascade_restoration_pairs.csv") }
+if (!is.null(casc_range)) w(casc_range, "25_cascade_cn_range.csv")
 if (exists("zone_depths")) w(zone_depths, "12_zone_depths_pfds.csv")
 if (exists("lc_tr")) {
   w(lc_tr, "13_landcover_transitions.csv")
