@@ -168,8 +168,8 @@ Real-run progress on the author's machine, study = hcfcd:
   per unit area ~0.99; Addicks/Barker: 5/19/23 of 24 (Harvey 49/87/109%), peaks 0.26-0.50 per unit area. Lake Houston not
   checkable (08072050 is tidal, no daily mean). HCFCD HEC-HMS models (m3models.org) need a login the authors must create.
   The Default environment now allows waterservices.usgs.gov, api.waterdata.usgs.gov, www.m3models.org, www.hcfcd.org.
-- Next step on the review list: validation of runoff magnitudes (MRMS rainfall vs gauge event runoff, 2020+ storms, or HCFCD
-  model output); ask the authors which.
+- Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
+  models, no routing). See "Decisions by the authors".
 
 ## Decisions by the authors (2026-12-07)
 - `restored_class`: any wetland class 13-18 is acceptable; all have CN = 1 in the table, so 15 is kept.
@@ -185,6 +185,10 @@ Real-run progress on the author's machine, study = hcfcd:
   match, mean error 0.23 pp vs 0.59), which explains the Goose Creek and Highlands Reservoir OR gaps
   (~22% open water). State the basis in the revised methods.
 
+- Scope and framing (2026-12-09): the downstream cascade is enough to answer the reviewers' comments and stays a section,
+  presented as a volume upper bound (a screening of where added runoff goes, not a flood simulation). Do not extend the
+  hydrologic or flood modelling (routing, peaks, HCFCD models, runoff-magnitude validation): the authors expect it would
+  open a new line of criticism. The planning stance is "realistic idealism". Do not propose these extensions again unless asked.
 - Main scenario (2026-12-08): undeveloped land only (`main_scenario = "WRS_undeveloped"`); the full WRS, which also
   converts developed land, is reported as an upper bound.
 
