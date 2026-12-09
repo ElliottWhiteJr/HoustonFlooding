@@ -155,19 +155,15 @@ Real-run progress on the author's machine, study = hcfcd:
   San Jacinto main stem/Lake Houston/Buffalo 94-99%; Lake Houston outlet volume +18.4% (HCFCD only) / +11.2% (with upstream).
   Figures and tables: `tools/cascade_figures/make_cascade_figures.R <core_dir> [upstream_dir]` -> analysis/cascade_figures/.
   Bay/Gulf-frontal units (land < 25 km2, or >= 30% open water with >= 20 upstream units, except dams/reservoirs/lakes) are
-  receiving waters and are left out of the transfers. Write-up: manuscript/cascade_framing.md (gitignored). Authors: the
-  cascade stays a section for now (2026-12-09).
+  receiving waters and are left out of the transfers. Write-up: manuscript/cascade_framing.md (gitignored; trimmed
+  to a 7-page draft section, figures C2, C5, C7). Authors: the cascade stays a section for now (2026-12-09).
 - 2026-12-09: restoration through the cascade (`a_cascade_restoration()`; 24_cascade_restoration_zones/pairs.csv; main
   scenario, avoided = present - restored, passed downstream the same way; offset_of_added_pct and net_vs_1996 vs the loss
   cascade). 1-h 100-yr, HCFCD only: avoided 42.0 vs added 48.2 million m3; restoration fully offsets the outlet increase in
   16 of 42 receiving units (37 of 42 at 24-h 100-yr); Lake Houston 87% (118% with the upstream area), Buffalo 64%, lower
   Greens 61%, Ship Channel 52%. Figures C6/C7 and tableC4 from make_cascade_figures.R.
-- 2026-12-09: gauge check of the cascade volume bound (`tools/gauge_check/gauge_check.R`; USGS NWIS daily means 2015-2025
-  cached in analysis/data/usgs, outputs in analysis/gauge_check/, both gitignored). 15 nested gauge reaches, 12 largest
-  storms each. Open channels: downstream event volume >= upstream in 114/127/129 of 132 events within 7/14/30 days, volume
-  per unit area ~0.99; Addicks/Barker: 5/19/23 of 24 (Harvey 49/87/109%), peaks 0.26-0.50 per unit area. Lake Houston not
-  checkable (08072050 is tidal, no daily mean). HCFCD HEC-HMS models (m3models.org) need a login the authors must create.
-  The Default environment now allows waterservices.usgs.gov, api.waterdata.usgs.gov, www.m3models.org, www.hcfcd.org.
+- 2026-12-09: a USGS gauge check of the cascade volume bound was built and then dropped at the authors' request (scope).
+  The script is in git history only (tools/gauge_check/gauge_check.R, removed after commit ec2f98f); do not restore it unless asked.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 

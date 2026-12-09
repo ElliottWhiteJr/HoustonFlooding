@@ -32,5 +32,3 @@ analysis/manuscript_figures_fullWRS/
 
 # downstream cascade figures/tables (built by tools/cascade_figures)
 analysis/cascade_figures/
-# gauge check of the cascade upper bound (built by tools/gauge_check)
-analysis/gauge_check/
