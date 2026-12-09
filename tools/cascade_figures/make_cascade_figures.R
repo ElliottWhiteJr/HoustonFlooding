@@ -34,7 +34,10 @@ load_run <- function(dir) {
   bay <- z$land_km2 < SMALL_LAND | (ow >= BAY_WATER & z$n_upstream_units >= MAIN_STEM & !grepl("Dam|Reservoir|Lake", z$zone))
   z$type <- ifelse(bay, "bay/Gulf frontal", ifelse(z$n_upstream_units >= MAIN_STEM, "main stem", "tributary"))
   g <- st_read(file.path(dir, "17_zones.gpkg"), quiet = TRUE); names(g)[names(g) == "name"] <- "zone"
-  list(info = info, z = z, p = read.csv(file.path(dir, "23_cascade_pairs.csv"), stringsAsFactors = FALSE),
+  rf <- file.path(dir, "24_cascade_restoration_zones.csv")
+  r <- if (file.exists(rf)) read.csv(rf, stringsAsFactors = FALSE) else NULL     # restoration through the cascade
+  if (!is.null(r)) r$type <- z$type[match(paste(r$zone, r$storm), paste(z$zone, z$storm))]
+  list(info = info, z = z, r = r, p = read.csv(file.path(dir, "23_cascade_pairs.csv"), stringsAsFactors = FALSE),
        g = st_transform(g, 5070), ws = st_transform(st_read(file.path(dir, "17_hcfcd_watersheds.gpkg"), quiet = TRUE), 5070),
        prof = if (file.exists(file.path(dir, "14_socio_unit_profile.csv"))) read.csv(file.path(dir, "14_socio_unit_profile.csv")) else NULL,
        cov = read.csv(file.path(dir, "00_coverage.csv")))
@@ -51,9 +54,10 @@ breaks_cls <- function(x, br) {
 }
 
 # ------------------------------------------------------------------ maps
-cascade_map <- function(run, col, br, title, legend_title, arrows = TRUE, main_stem_hatch = FALSE) {
-  z <- run$z[run$z$storm == ST, ]; g <- run$g; g <- g[match(z$zone, g$zone), ]
-  cl <- breaks_cls(z[[col]], br); cols <- pal_seq(length(br) - 1)[cl]
+cascade_map <- function(run, col, br, title, legend_title, arrows = TRUE, main_stem_hatch = FALSE,
+                        zdat = run$z, wcol = "dV_at_outlet_Mm3", pal = pal_seq, na_col = "grey97") {
+  z <- zdat[zdat$storm == ST, ]; g <- run$g; g <- g[match(z$zone, g$zone), ]
+  cl <- breaks_cls(z[[col]], br); cols <- pal(length(br) - 1)[cl]; cols[is.na(cols)] <- na_col
   cols[z$type == "bay/Gulf frontal"] <- "grey85"
   bb <- st_bbox(g); xl <- c(bb[["xmin"]], bb[["xmax"]] + 0.32 * (bb[["xmax"]] - bb[["xmin"]]))   # room for the legend
   plot(st_geometry(g), col = cols, border = "white", lwd = .3, main = "", reset = FALSE, xlim = xl, ylim = bb[c(2, 4)])
@@ -62,11 +66,11 @@ cascade_map <- function(run, col, br, title, legend_title, arrows = TRUE, main_s
     pt <- st_coordinates(st_point_on_surface(st_geometry(g)))
     dn <- match(z$downstream, z$zone)
     k <- which(!is.na(dn))
-    w <- 0.5 + 2.5 * sqrt(pmax(z$dV_at_outlet_Mm3[k], 0) / max(z$dV_at_outlet_Mm3, na.rm = TRUE))
+    w <- 0.5 + 2.5 * sqrt(pmax(z[[wcol]][k], 0) / max(z[[wcol]], na.rm = TRUE))
     arrows(pt[k, 1], pt[k, 2], pt[dn[k], 1], pt[dn[k], 2], length = .04, lwd = w, col = adjustcolor("#08306b", .75))
   }
   title(title, cex.main = 1, font.main = 2, line = .3)
-  lab <- levels(cl); legend("bottomright", c(lab, "bay/Gulf frontal"), fill = c(pal_seq(length(lab)), "grey85"),
+  lab <- levels(cl); legend("bottomright", c(lab, "bay/Gulf frontal"), fill = c(pal(length(lab)), "grey85"),
                             title = legend_title, cex = .62, bty = "n", border = NA)
 }
 pct_br <- c(-Inf, 2.5, 5, 10, 15, 20, 30, Inf)
@@ -158,6 +162,37 @@ if (!is.null(core$prof)) {
   write.csv(com, file.path(OUT, "tableC3_communities.csv"), row.names = FALSE)
 }
 
+# ------------------------------------------------------------------ restoration through the cascade (24_cascade_restoration_*)
+pal_blue <- function(n) hcl.colors(n, "Blues 3", rev = TRUE)
+if (!is.null(core$r)) {
+  runs <- c(list(core = core), if (!is.null(up) && !is.null(up$r)) list(up = up))
+  ttl <- c(core = "(a) HCFCD watersheds only", up = "(b) Including the area upstream of HCFCD")
+  PNG("figC6_restoration_outlet_avoided", 11, 6.2, {
+    par(mfrow = c(1, length(runs)), mar = c(.5, .5, 2, .5))
+    for (nm in names(runs)) cascade_map(runs[[nm]], "avoided_at_outlet_pct", c(0, 2.5, 5, 7.5, 10, 15, 20, Inf), ttl[[nm]],
+                                        "Runoff avoided at outlet,\n% of present volume", zdat = runs[[nm]]$r,
+                                        wcol = "avoided_at_outlet_Mm3", pal = pal_blue)
+  })
+  PNG("figC7_restoration_offset", 11, 6.2, {
+    par(mfrow = c(1, length(runs)), mar = c(.5, .5, 2, .5))
+    for (nm in names(runs)) cascade_map(runs[[nm]], "offset_of_added_pct", c(0, 25, 50, 75, 100, 150, 200, Inf), ttl[[nm]],
+                                        "Restoration as % of runoff\nadded since 1996 (at outlet)", zdat = runs[[nm]]$r,
+                                        wcol = "avoided_at_outlet_Mm3", pal = pal_blue, arrows = FALSE)
+  })
+  rest_table <- function(run, label) {
+    r <- run$r; r <- r[r$type != "bay/Gulf frontal" & r$storm %in% names(STL), ]
+    data.frame(domain = label, storm = r$storm, unit = short(r$zone), huc12 = r$huc12, watershed = r$group, type = r$type,
+               in_hcfcd = r$in_study_core, units_upstream = r$n_upstream_units, restored_km2 = round(r$restored_km2, 2),
+               avoided_local_Mm3 = round(r$avoided_local_Mm3, 2), avoided_local_pct = round(r$avoided_local_pct, 1),
+               avoided_from_upstream_Mm3 = round(r$avoided_from_upstream_Mm3, 2),
+               avoided_at_outlet_pct = round(r$avoided_at_outlet_pct, 1), share_from_upstream_pct = round(r$share_from_upstream_pct, 1),
+               added_since_1996_at_outlet_Mm3 = round(r$added_since_1996_at_outlet_Mm3, 2),
+               offset_of_added_pct = round(r$offset_of_added_pct, 1), net_vs_1996_at_outlet_pct = round(r$net_vs_1996_at_outlet_pct, 1))
+  }
+  rt <- do.call(rbind, lapply(names(runs), function(nm) rest_table(runs[[nm]], c(core = "HCFCD only", up = "with upstream area")[[nm]])))
+  write.csv(rt, file.path(OUT, "tableC4_restoration_units.csv"), row.names = FALSE)
+}
+
 # ------------------------------------------------------------------ tables and summary
 unit_table <- function(run, label) {
   z <- run$z; z <- z[z$type != "bay/Gulf frontal" & z$n_upstream_units > 0 & z$storm %in% names(STL), ]
@@ -180,5 +215,13 @@ summ <- list(storm_focus = ST, core = list(run = core$info$study, units = length
 if (!is.null(up)) summ$upstream <- list(run = up$info$study, units = length(unique(up$z$zone)),
                                         units_upstream_of_hcfcd = sum(up$z$storm == ST & !up$z$in_study_core),
                                         region_all = region(up), region_hcfcd_units = region(up, TRUE))
+rregion <- function(run, core_only = FALSE) {
+  r <- run$r; if (is.null(r)) return(NULL); if (core_only) r <- r[r$in_study_core, ]
+  a <- aggregate(cbind(V_present_Mm3, avoided_local_Mm3, restored_km2) ~ storm, r, sum)
+  a$avoided_pct <- a$avoided_local_Mm3 / a$V_present_Mm3 * 100
+  a[match(names(STL), a$storm), ]
+}
+summ$core$restoration <- rregion(core)
+if (!is.null(up)) { summ$upstream$restoration_all <- rregion(up); summ$upstream$restoration_hcfcd_units <- rregion(up, TRUE) }
 jsonlite::write_json(summ, file.path(OUT, "cascade_summary.json"), auto_unbox = TRUE, pretty = TRUE, digits = 6)
 cat("wrote", length(list.files(OUT)), "files to", OUT, "\n")

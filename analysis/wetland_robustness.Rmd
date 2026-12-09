@@ -1244,8 +1244,12 @@ Conroe, Lake Houston), detention, timing and losses on the way are all ignored. 
 downstream, and peaks usually shrink more than volumes. Results are reported three ways:
 
 - **Added volume received from upstream** (million m³).
-- **The same volume as a share of the receiving unit's own 2021 runoff.**
-- **The same volume as a depth over the receiving unit's land.**
+- **Added volume at the unit's outlet** (its own plus everything upstream) as a share of the 1996 runoff of all the land it
+  drains. This is the main metric.
+- **Share of the unit's added water that comes from upstream.**
+
+A depth over the receiving unit's own land is also written (`dV_from_upstream_mm`), but it is misleading for main-stem and
+bay-frontal units, which receive whole basins over little land.
 
 The part of each unit's extra runoff that comes from wetlands lost since 1996 is reported separately. The split is exact,
 because pixels do not interact.
@@ -1296,6 +1300,7 @@ a_cascade <- function(l96, l21, zones, soil, names, huc, net_to, cn, storms, gro
       dV_from_upstream_mm = U / pmax(land_km2, 1e-9) * 1000,                   # million m3 per km2 = m
       dV_from_upstream_wetland_loss_Mm3 = sumv(dVw),
       dV_at_outlet_Mm3 = dV + U,
+      V1996_at_outlet_Mm3 = m$V_wrs_Mm3 + sumv(m$V_wrs_Mm3), V2021_at_outlet_Mm3 = m$V_bau_Mm3 + sumv(m$V_bau_Mm3),
       dV_at_outlet_pct = (dV + U) / pmax(m$V_wrs_Mm3 + sumv(m$V_wrs_Mm3), 1e-12) * 100,   # vs 1996 runoff of all it drains
       share_from_upstream_pct = pmax(U, 0) / pmax(pmax(U, 0) + pmax(dV, 0), 1e-12) * 100)
     pr[[st]] <- do.call(rbind, lapply(seq_len(Z), function(k) if (length(paths[[k]])) data.frame(
@@ -1305,6 +1310,37 @@ a_cascade <- function(l96, l21, zones, soil, names, huc, net_to, cn, storms, gro
       mm_over_receiver = dV[k] / pmax(land_km2[paths[[k]]], 1e-9) * 1000)))
   }
   list(zones = do.call(rbind, zr), pairs = do.call(rbind, pr), downstream = dn)
+}
+
+# Restoration through the same network: the runoff each unit's restoration avoids (present land cover minus the restored
+# scenario) is passed downstream in the same way. `loss` (optional, the 1996-2021 cascade) adds the net change since 1996.
+a_cascade_restoration <- function(lbau, lwrs, zones, soil, names, huc, net_to, cn, storms, group = NULL, in_area = NULL,
+                                  scenario = "", loss = NULL) {
+  x <- a_cascade(lwrs, lbau, zones, soil, names, huc, net_to, cn, storms, group, in_area)   # "1996" slot = restored, "2021" = present
+  z <- x$zones; ok <- zones >= 1 & lbau >= 0 & lwrs >= 0
+  conv_km2 <- tabulate(zones[ok & lwrs == RESTORED_CODE & lbau != RESTORED_CODE], length(names)) * PIXEL_AREA / 1e6
+  out <- data.frame(z[c("zone", "huc12", "group", "in_study_core", "storm", "downstream", "n_upstream_units",
+                        "upstream_land_km2", "land_km2")], scenario = scenario,
+    restored_km2 = conv_km2[match(z$zone, names)],
+    V_present_Mm3 = z$V2021_Mm3, V_restored_Mm3 = z$V1996_Mm3,
+    avoided_local_Mm3 = z$dV_local_Mm3, avoided_local_pct = z$dV_local_Mm3 / pmax(z$V2021_Mm3, 1e-12) * 100,
+    avoided_from_upstream_Mm3 = z$dV_from_upstream_Mm3, avoided_at_outlet_Mm3 = z$dV_at_outlet_Mm3,
+    V_present_at_outlet_Mm3 = z$V2021_at_outlet_Mm3,
+    avoided_at_outlet_pct = z$dV_at_outlet_Mm3 / pmax(z$V2021_at_outlet_Mm3, 1e-12) * 100,   # vs present runoff of all it drains
+    share_from_upstream_pct = z$share_from_upstream_pct)
+  if (!is.null(loss)) {
+    k <- match(paste(out$zone, out$storm), paste(loss$zone, loss$storm))
+    out$added_since_1996_at_outlet_Mm3 <- loss$dV_at_outlet_Mm3[k]
+    out$offset_of_added_pct <- out$avoided_at_outlet_Mm3 / ifelse(out$added_since_1996_at_outlet_Mm3 > 0,
+                                                                  out$added_since_1996_at_outlet_Mm3, NA) * 100
+    out$net_vs_1996_at_outlet_Mm3 <- out$added_since_1996_at_outlet_Mm3 - out$avoided_at_outlet_Mm3
+    out$net_vs_1996_at_outlet_pct <- out$net_vs_1996_at_outlet_Mm3 / pmax(loss$V1996_at_outlet_Mm3[k], 1e-12) * 100
+  }
+  p <- x$pairs
+  pairs <- if (is.null(p)) NULL else data.frame(storm = p$storm, scenario = scenario, source = p$source,
+    source_huc12 = p$source_huc12, receiver = p$receiver, receiver_huc12 = p$receiver_huc12, steps = p$steps,
+    avoided_Mm3 = p$dV_Mm3, pct_of_receiver_runoff = p$pct_of_receiver_runoff)
+  list(zones = out, pairs = pairs, downstream = x$downstream)
 }
 ```
 
@@ -1320,11 +1356,35 @@ if (is.null(casc)) {
                      "%.1f million m3 of it comes from wetland loss. %d units receive water from upstream units.\n"),
               storm_focus, sum(cz$dV_local_Mm3), Z, sum(cz$dV_local_Mm3) / sum(cz$V1996_Mm3) * 100,
               sum(cz$dV_local_wetland_loss_Mm3), sum(cz$n_upstream_units > 0)))
-  top <- head(cz[order(-cz$dV_from_upstream_mm), ], min(top_n, 15))
+  top <- head(cz[order(-cz$dV_from_upstream_Mm3), ], min(top_n, 15))
   knitr::kable(top[, c("zone", "n_upstream_units", "upstream_land_km2", "dV_local_pct", "dV_from_upstream_Mm3",
-                       "dV_from_upstream_pct_of_local", "dV_from_upstream_mm", "share_from_upstream_pct")],
+                       "dV_at_outlet_pct", "share_from_upstream_pct")],
                digits = 1, row.names = FALSE,
-               caption = sprintf("Units receiving the most added runoff from upstream (depth over their own land), storm %s", storm_focus))
+               caption = sprintf("Units receiving the most added runoff from upstream, storm %s", storm_focus))
+}
+```
+
+### Restoration through the cascade
+
+The same network carries the runoff that restoration would avoid. For each unit, the runoff avoided by its own restoration
+(main scenario, present land cover minus restored) is passed unchanged to every unit downstream. It is the same kind of
+upper bound: the full avoided volume is credited downstream, with no routing. Where a unit received added runoff since
+1996, the table also gives the share of that added volume the restoration upstream and in the unit would offset.
+
+```{r cascade-restoration}
+casc_rest <- if (!is.null(casc))
+  a_cascade_restoration(lulc, scen[[MAIN]], zones, soil, zone_names, inp$huc12, inp$net_to, cn, storms,
+                        inp$group, inp$in_hcfcd, MAIN, casc$zones) else NULL
+if (!is.null(casc_rest)) {
+  cr <- casc_rest$zones[casc_rest$zones$storm == storm_focus, ]
+  cat(sprintf(paste0("Storm %s, %s: restoration avoids %.1f million m3 across %d units (%.1f%% of present runoff); ",
+                     "land-cover change since 1996 added %.1f million m3.\n"), storm_focus, MAIN, sum(cr$avoided_local_Mm3), Z,
+              sum(cr$avoided_local_Mm3) / sum(cr$V_present_Mm3) * 100, sum(casc$zones$dV_local_Mm3[casc$zones$storm == storm_focus])))
+  rc <- cr[cr$n_upstream_units > 0, ]
+  knitr::kable(head(rc[order(-rc$avoided_at_outlet_Mm3), c("zone", "n_upstream_units", "avoided_local_pct",
+                       "avoided_from_upstream_Mm3", "avoided_at_outlet_pct", "share_from_upstream_pct", "offset_of_added_pct",
+                       "net_vs_1996_at_outlet_pct")], min(top_n, 15)), digits = 1, row.names = FALSE,
+               caption = sprintf("Receiving units with the largest avoided volume at their outlet, storm %s", storm_focus))
 }
 ```
 
@@ -2243,6 +2303,7 @@ w(cov, "00_coverage.csv"); w(scn_df, "01_scenarios.csv")
 w(dec_full, "02_decomposition_full.csv"); w(dec_und, "02_decomposition_undeveloped.csv"); w(cn_change, "22_cn_before_after.csv")
 if (!is.null(hind)) w(hind, "03_hindcast_1996_2021.csv")
 if (!is.null(casc)) { w(casc$zones, "23_cascade_zones.csv"); w(casc$pairs, "23_cascade_pairs.csv") }
+if (!is.null(casc_rest)) { w(casc_rest$zones, "24_cascade_restoration_zones.csv"); w(casc_rest$pairs, "24_cascade_restoration_pairs.csv") }
 if (exists("zone_depths")) w(zone_depths, "12_zone_depths_pfds.csv")
 if (exists("lc_tr")) {
   w(lc_tr, "13_landcover_transitions.csv")
