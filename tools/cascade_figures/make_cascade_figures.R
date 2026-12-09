@@ -48,14 +48,15 @@ breaks_cls <- function(x, br) {
   f <- function(v) format(round(v, 1), trim = TRUE)
   lab <- vapply(seq_len(length(br) - 1), function(i) {
     lo <- br[i]; hi <- br[i + 1]
-    if (!is.finite(lo)) paste("<", f(hi)) else if (!is.finite(hi) || hi > 100) paste("≥", f(lo)) else paste0(f(lo), "–", f(hi))
+    if (!is.finite(lo)) paste("<", f(hi)) else if (!is.finite(hi)) paste("≥", f(lo)) else paste0(f(lo), "–", f(round(hi)))
   }, "")
   cut(x, br, labels = lab, include.lowest = TRUE, right = FALSE)
 }
 
 # ------------------------------------------------------------------ maps
 cascade_map <- function(run, col, br, title, legend_title, arrows = TRUE, main_stem_hatch = FALSE,
-                        zdat = run$z, wcol = "dV_at_outlet_Mm3", pal = pal_seq, na_col = "grey97") {
+                        zdat = run$z, wcol = "dV_at_outlet_Mm3", pal = pal_seq, na_col = "grey95",
+                        na_label = "no value") {
   z <- zdat[zdat$storm == ST, ]; g <- run$g; g <- g[match(z$zone, g$zone), ]
   cl <- breaks_cls(z[[col]], br); cols <- pal(length(br) - 1)[cl]; cols[is.na(cols)] <- na_col
   cols[z$type == "bay/Gulf frontal"] <- "grey85"
@@ -70,7 +71,8 @@ cascade_map <- function(run, col, br, title, legend_title, arrows = TRUE, main_s
     arrows(pt[k, 1], pt[k, 2], pt[dn[k], 1], pt[dn[k], 2], length = .04, lwd = w, col = adjustcolor("#08306b", .75))
   }
   title(title, cex.main = 1, font.main = 2, line = .3)
-  lab <- levels(cl); legend("bottomright", c(lab, "bay/Gulf frontal"), fill = c(pal(length(lab)), "grey85"),
+  lab <- levels(cl); na_lab <- if (any(is.na(cl) & z$type != "bay/Gulf frontal")) na_label else character()
+  legend("bottomright", c(lab, na_lab, "bay/Gulf frontal"), fill = c(pal(length(lab)), if (length(na_lab)) na_col, "grey85"),
                             title = legend_title, cex = .62, bty = "n", border = NA)
 }
 pct_br <- c(-Inf, 2.5, 5, 10, 15, 20, 30, Inf)
@@ -163,7 +165,7 @@ if (!is.null(core$prof)) {
 }
 
 # ------------------------------------------------------------------ restoration through the cascade (24_cascade_restoration_*)
-pal_blue <- function(n) hcl.colors(n, "Blues 3", rev = TRUE)
+pal_blue <- function(n) hcl.colors(n + 1, "Blues 3", rev = TRUE)[-1]   # skip the near-white end
 if (!is.null(core$r)) {
   runs <- c(list(core = core), if (!is.null(up) && !is.null(up$r)) list(up = up))
   ttl <- c(core = "(a) HCFCD watersheds only", up = "(b) Including the area upstream of HCFCD")
@@ -177,7 +179,8 @@ if (!is.null(core$r)) {
     par(mfrow = c(1, length(runs)), mar = c(.5, .5, 2, .5))
     for (nm in names(runs)) cascade_map(runs[[nm]], "offset_of_added_pct", c(0, 25, 50, 75, 100, 150, 200, Inf), ttl[[nm]],
                                         "Restoration as % of runoff\nadded since 1996 (at outlet)", zdat = runs[[nm]]$r,
-                                        wcol = "avoided_at_outlet_Mm3", pal = pal_blue, arrows = FALSE)
+                                        wcol = "avoided_at_outlet_Mm3", pal = pal_blue, arrows = FALSE,
+                                        na_label = "no runoff added since 1996")
   })
   rest_table <- function(run, label) {
     r <- run$r; r <- r[r$type != "bay/Gulf frontal" & r$storm %in% names(STL), ]
