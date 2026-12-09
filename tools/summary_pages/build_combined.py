@@ -27,6 +27,7 @@ hero=f'''<section class="band"><div class="wrap">
 <div class="top">
 <div>
 <h1>Where wetland restoration helps most is robust and broadly equitable; how much it helps depends on how restored wetlands behave</h1>
+<p style="background:#fff4d6;border:1px solid #e0c060;border-radius:6px;padding:8px 12px;font-size:14px"><b>Snapshot (2026-12-08), superseded.</b> These pages describe the earlier runs with the full restoration scenario (developed land converted too) and read the archived folders in analysis/archive_superseded/. Current results: the undeveloped-land main scenario, the manuscript figure set (tools/manuscript_figures) and the downstream cascade.</p>
 <p class="lede">Combined results of the robustness notebook (8 Dec 2026). Part 1 covers the runoff model: the paper's 15 subwatersheds and three runs over the 23 HCFCD watersheds, the region of interest. Part 2 covers who lives where the gain occurs: {lede_c.split("). ",1)[1] if "). " in lede_c else lede_c}</p>
 </div>
 <div class="kpis">

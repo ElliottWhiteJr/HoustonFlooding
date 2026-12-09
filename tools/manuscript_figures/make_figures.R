@@ -2,7 +2,7 @@
 # Manuscript-style tables and figures for the HCFCD study region (runoff model + community scale),
 # laid out like the submitted manuscript's Tables 1-2 and Figures 2-8, plus matching socioeconomic ones.
 #   Rscript tools/manuscript_figures/make_figures.R [results_dir] [cascade_core_dir [cascade_upstream_dir]]
-# Default results_dir: analysis/results_hcfcd_watershed_pfds_zonal (run with socio=true). Run from the repo root.
+# Default results_dir: analysis/results_hcfcd_watershed_pfds_zonal_undev (run with socio=true). Run from the repo root.
 # The optional cascade folders (zone_level = huc12; study = hcfcd with socio = true, and study = hcfcd_upstream) add
 # Part 3, the downstream cascade: Figures 14-16 (built by tools/cascade_figures/make_cascade_figures.R) and Table 11.
 # Writes PNG figures (300 dpi), CSV tables and one Word document to analysis/manuscript_figures/ (gitignored).
@@ -11,7 +11,7 @@ Sys.setenv(PROJ_NETWORK = "OFF")   # as in the notebook: unreachable PROJ grids 
 suppressMessages({ library(sf); library(terra); library(officer); library(flextable) })
 sf_proj_network(FALSE)
 args <- commandArgs(TRUE)
-RES <- if (length(args)) args[1] else "analysis/results_hcfcd_watershed_pfds_zonal"
+RES <- if (length(args)) args[1] else "analysis/results_hcfcd_watershed_pfds_zonal_undev"
 CASC <- if (length(args) > 1) args[2] else NULL; CASC_UP <- if (length(args) > 2) args[3] else NULL
 OUT <- "analysis/manuscript_figures"; dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 rd <- function(f) read.csv(file.path(RES, f), check.names = FALSE, stringsAsFactors = FALSE)

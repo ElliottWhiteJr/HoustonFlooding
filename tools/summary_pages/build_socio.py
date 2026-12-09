@@ -8,7 +8,7 @@ HERE=os.path.dirname(os.path.abspath(__file__))
 OUTDIR=os.path.join(ROOT,'analysis','summary_pages')+'/'; os.makedirs(OUTDIR,exist_ok=True)
 STYLE='<style>\n'+open(os.path.join(HERE,'style.css')).read()+'</style>'
 import csv,json,re,html as H
-A=os.path.join(ROOT,'analysis')+'/'
+A=os.path.join(ROOT,'analysis','archive_superseded')+'/'  # frozen snapshot of the 2026-12-08 runs
 D=A+'results_hcfcd_watershed_pfds_zonal/'; DH=A+'results_hcfcd/'
 OUT=OUTDIR+'wetland_community_impacts.html'
 rd=lambda p:list(csv.DictReader(open(p)))
@@ -105,6 +105,7 @@ page=f'''<!doctype html>
 <div class="top">
 <div>
 <h1>The retention gain reaches every community about equally, but buyouts already fall on the most vulnerable</h1>
+<p style="background:#fff4d6;border:1px solid #e0c060;border-radius:6px;padding:8px 12px;font-size:14px"><b>Snapshot (2026-12-08), superseded.</b> These pages describe the earlier runs with the full restoration scenario (developed land converted too) and read the archived folders in analysis/archive_superseded/. Current results: the undeveloped-land main scenario, the manuscript figure set (tools/manuscript_figures) and the downstream cascade.</p>
 <p class="lede">Community-scale results for the 23 HCFCD watersheds (1-h 100-yr storm, each watershed's own Atlas 14 depth). {f0(E["residents"])} residents in {f0(E["block_groups"])} census block groups, linked to the CDC Social Vulnerability Index 2022, ACS 2018–2022, {f0(E["claims"])} NFIP flood-insurance claims and {f0(lots)} lots owned by the Flood Control District.</p>
 </div>
 <div class="kpis">

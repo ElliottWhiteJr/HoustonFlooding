@@ -8,7 +8,7 @@ HERE=os.path.dirname(os.path.abspath(__file__))
 OUTDIR=os.path.join(ROOT,'analysis','summary_pages')+'/'; os.makedirs(OUTDIR,exist_ok=True)
 STYLE='<style>\n'+open(os.path.join(HERE,'style.css')).read()+'</style>'
 import csv,json,base64,re,statistics as S,collections,sys
-A=os.path.join(ROOT,'analysis')+'/'
+A=os.path.join(ROOT,'analysis','archive_superseded')+'/'  # frozen snapshot of the 2026-12-08 runs
 OUT=OUTDIR
 RUNS=[('results','15 subwatersheds (paper)','15 HUC12s','Paper 1-h depths'),
       ('results_hcfcd','County, HUC12 units','78 HUC12s','Paper 1-h depths'),
@@ -115,6 +115,7 @@ html=f'''<!doctype html>
 <div class="top">
 <div>
 <h1>Which watersheds benefit most is robust; how much they benefit is not</h1>
+<p style="background:#fff4d6;border:1px solid #e0c060;border-radius:6px;padding:8px 12px;font-size:14px"><b>Snapshot (2026-12-08), superseded.</b> These pages describe the earlier runs with the full restoration scenario (developed land converted too) and read the archived folders in analysis/archive_superseded/. Current results: the undeveloped-land main scenario, the manuscript figure set (tools/manuscript_figures) and the downstream cascade.</p>
 <p class="lede">Latest outputs of the robustness notebook (7 Dec 2026): the paper's 15 subwatersheds and three county-wide runs over the HCFCD watersheds. Wetland means C-CAP classes 13–18 only; unconsolidated shore and aquatic beds are never converted.</p>
 </div>
 <div class="kpis">
