@@ -395,6 +395,26 @@ if (all(c("P_HH_mc", "LOO_changes", "P_HH_bootstrap") %in% names(orbr))) {
       fmt(if (is.null(info$draws)) 1000 else info$draws, 0), fmt(1000, 0), nZ, nZ - 1))
 }
 
+# Table 10. curve numbers before and after conversion (main scenario), from 22_cn_before_after.csv
+if (file.exists(file.path(RES, "22_cn_before_after.csv"))) {
+  cc <- rd("22_cn_before_after.csv"); cc <- cc[cc$scenario == MAIN, ]; cc$source_code <- as.character(cc$source_code)
+  cls <- cc[cc$soil_group == "all" & cc$source_code != "all", ]; cls <- cls[order(-cls$area_km2), ]
+  per_soil <- function(code, col) { x <- cc[cc$source_code == code & cc$soil_group %in% c("A", "B", "C", "D"), ]
+    paste(vapply(c("A", "B", "C", "D"), function(g) { v <- x[[col]][x$soil_group == g]; if (length(v)) fmt(v, 0) else "-" }, ""), collapse = " / ") }
+  row10 <- function(x, name) data.frame(`Land cover before conversion` = name, `Area converted (km²)` = fmt(x$area_km2, 1),
+    `Share of converted area (%)` = fmt(x$share_of_converted_pct, 1),
+    `CN before, soil A / B / C / D` = if (x$source_code == "all") "-" else per_soil(x$source_code, "cn_before"),
+    `Mean CN before` = fmt(x$cn_before, 1), `Mean CN after (table)` = fmt(x$cn_after, 1),
+    `Mean CN after, halfway to grassland` = fmt(x$cn_after_f05, 1), `Mean CN after, grassland-like` = fmt(x$cn_after_grassland, 1), check.names = FALSE)
+  tot <- cc[cc$source_code == "all" & cc$soil_group == "all", ]
+  t10 <- do.call(rbind, c(lapply(seq_len(nrow(cls)), function(i) row10(cls[i, ], cls$source_name[i])), list(row10(tot, "All converted pixels"))))
+  hs <- cc[cc$source_code == "all" & cc$soil_group %in% c("A", "B", "C", "D"), ]; hs <- hs[order(hs$soil_group), ]
+  tabs$t10 <- list(title = sprintf("Table 10. Curve numbers before and after conversion to wetland (%s scenario).", if (UNDEV) "undeveloped-only" else "full"), df = t10, bold = nrow(t10),
+    note = sprintf("Curve numbers are from the OpenNSPECT table used in the original study; dual hydrologic groups are resolved to the drained group (B/D to B, C/D to C, A/D to A). Means are over converted pixels (30 m). Restored wetlands take the wetland CN of the table on every soil group; the last two columns move it halfway and all the way to the grassland CN on the same soil group (Table 6). Converted pixels by soil group: %s. Mean CN after conversion by soil group, grassland-like: %s.",
+      paste(sprintf("%s %s%%", hs$soil_group, fmt(hs$share_of_converted_pct, 0)), collapse = ", "),
+      paste(sprintf("%s %s", hs$soil_group, fmt(hs$cn_after_grassland, 0)), collapse = ", ")))
+}
+
 # ================================================================== socioeconomic analogues
 tabs$t3 <- list(title = "Table 3. Data sources used for the community-scale (socioeconomic) analysis.",
   df = data.frame(`Layer/Data` = c("Census geography", "Population and households", "Social vulnerability", "Flood insurance claims", "Buyouts (proxy)"),
@@ -538,7 +558,7 @@ add_tab <- function(doc, t) { doc <- cap(doc, t$title); doc <- body_add_flextabl
 add_fig <- function(doc, f, w = 6.5) { d <- dim(png::readPNG(f$file, native = TRUE)); doc <- body_add_img(doc, f$file, width = w, height = w * d[1] / d[2]); doc <- cap(doc, f$caption); body_add_par(doc, "") }
 doc <- body_add_fpar(doc, fpar(ftext("Part 1. Runoff model", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t1); for (k in c("f2", "f3", "f4", "f5")) doc <- add_fig(doc, figs[[k]])
-doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]]); if (!is.null(tabs$t6)) doc <- add_tab(doc, tabs$t6); if (!is.null(tabs$t7)) doc <- add_tab(doc, tabs$t7); if (!is.null(tabs$t8)) doc <- add_tab(doc, tabs$t8); if (!is.null(tabs$t9)) doc <- add_tab(doc, tabs$t9)
+doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc, figs[[k]]); if (!is.null(tabs$t6)) doc <- add_tab(doc, tabs$t6); if (!is.null(tabs$t7)) doc <- add_tab(doc, tabs$t7); if (!is.null(tabs$t8)) doc <- add_tab(doc, tabs$t8); if (!is.null(tabs$t9)) doc <- add_tab(doc, tabs$t9); if (!is.null(tabs$t10)) doc <- add_tab(doc, tabs$t10)
 doc <- body_add_break(doc)
 doc <- body_add_fpar(doc, fpar(ftext("Part 2. Community scale", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t3); doc <- add_tab(doc, tabs$t4); for (k in c("f9", "f10", "f11", "f12", "f13")) doc <- add_fig(doc, figs[[k]]); doc <- add_tab(doc, tabs$t5)
@@ -546,9 +566,9 @@ docx <- file.path(OUT, "wetland_hcfcd_tables_figures.docx"); print(doc, target =
 writeLines(vapply(figs, function(f) paste0(basename(f$file), "\t", f$caption), ""), file.path(OUT, "figure_captions.txt"))
 cat("wrote", docx, "and", length(figs), "figures,", length(tabs), "tables to", OUT, "\n")
 # Table titles, notes and bold rows, plus document order, for tools/manuscript_figures/build_html.py
-meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
+meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
 names(meta) <- sub("^t", "table", names(meta))
 jsonlite::write_json(list(tables = meta, order = list(
-  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6", if (!is.null(tabs$t7)) "table7", if (!is.null(tabs$t8)) "table8", if (!is.null(tabs$t9)) "table9"),
+  part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6", if (!is.null(tabs$t7)) "table7", if (!is.null(tabs$t8)) "table8", if (!is.null(tabs$t9)) "table9", if (!is.null(tabs$t10)) "table10"),
   part2 = c("table3", "table4", "fig09", "fig10", "fig11", "fig12", "fig13", "table5"))),
   file.path(OUT, "tables_meta.json"), auto_unbox = TRUE, pretty = TRUE, null = "null")

@@ -23,7 +23,7 @@ def label_split(text):
     k = text.find(". ")
     return (text[:k + 1], text[k + 2:]) if 0 < k < 12 else ("", text)
 
-NUM = set("0123456789.,-+$()%[]; \u00b1\u2192")
+NUM = set("0123456789.,-+$()%[]; /\u00b1\u2192")
 WORDS = ("p < ", "p = ", " of ")
 def numeric(v):
     s = v
@@ -35,7 +35,7 @@ def table(key):
     rows = list(csv.reader(open(os.path.join(D, key + ".csv"), encoding="utf-8")))
     head, body = rows[0], rows[1:]
     lab, rest = label_split(m["title"])
-    bold = set(m.get("bold") or [])
+    b = m.get("bold") or []; bold = set(b if isinstance(b, list) else [b])
     out = [f'<figure class="tab" id="{key}"><figcaption><b>{esc(lab)}</b> {esc(rest)}</figcaption><table>']
     out.append("<thead><tr>" + "".join(f"<th>{esc(h)}</th>" for h in head) + "</tr></thead><tbody>")
     for i, r in enumerate(body, 1):
