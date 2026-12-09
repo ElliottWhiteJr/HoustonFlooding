@@ -189,7 +189,8 @@ Real-run progress on the author's machine, study = hcfcd:
   converts developed land, is reported as an upper bound.
 
 ## Open questions for the authors (do not decide these silently)
-- Writing decisions D1-D10 in `manuscript/coauthor_summary_report.md` (2026-12-09; gitignored): abstract numbers, model
-  framing, role of the community analysis, validation data (USGS gauges vs HCFCD model output), class presentation, the
-  original 15 subwatersheds, a land-ownership filter, main text vs supplement, literature table placement, storm set. The
-  report gives recommendations only; nothing is decided until the authors say so.
+- Writing decisions D1-D3 and D5-D11 in `manuscript/coauthor_reviewer_summary.md` (2026-12-09; gitignored; supersedes
+  coauthor_summary_report.md): abstract numbers, model framing (confirm screening), role of the community analysis, class
+  presentation, the original 15 subwatersheds, a land-ownership filter (now recommended as a limitation only), main text vs
+  supplement, literature table placement, storm set, and cascade presentation (D11). D4 (validation) is closed by the scope
+  decision. The report gives recommendations only; nothing is decided until the authors say so.
