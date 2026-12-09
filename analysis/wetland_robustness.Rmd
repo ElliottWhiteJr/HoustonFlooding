@@ -679,7 +679,8 @@ fetch_huc12_upstream <- function(area, net, min_overlap_km2 = 2) {
   u$wbd_name <- u$name; u$name <- sprintf("%s (%s)", u$wbd_name, u$huc12)
   u$overlap_km2 <- 0; u$in_hcfcd <- FALSE; a$in_hcfcd <- TRUE
   keep <- c("huc12", "name", "areasqkm", "group", "overlap_km2", "wbd_name", "in_hcfcd")
-  out <- rbind(st_transform(a, 4326)[, keep], u[, keep])
+  std <- function(x) st_sf(st_drop_geometry(x)[, keep], geometry = st_geometry(st_transform(x, 4326)))  # geom vs geometry
+  out <- rbind(std(a), std(u))
   cat(sprintf("Study area with upstream units: %d HUC12s overlapping HCFCD (%.0f km2, whole units) + %d upstream (%.0f km2)\n",
               nrow(a), sum(a$areasqkm), nrow(u), sum(u$areasqkm)))
   out
