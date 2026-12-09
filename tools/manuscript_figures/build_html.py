@@ -108,12 +108,13 @@ page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>HCFCD Restoration Results</title>
 <style>{CSS}</style></head><body><main>
 <h1>Upstream wetland restoration across the HCFCD watersheds</h1>
-<p class="sub">Tables and figures: runoff model (Part 1) and community-scale analysis (Part 2)</p>
-<nav>{nav_items(o['part1'] + o['part2'])}</nav>
+<p class="sub">Tables and figures: runoff model (Part 1), community-scale analysis (Part 2){', downstream cascade (Part 3)' if o.get('part3') else ''}</p>
+<nav>{nav_items(o['part1'] + o['part2'] + list(o.get('part3') or []))}</nav>
 <h2>Part 1. Runoff model</h2>
 {''.join(block(k) for k in o['part1'])}
 <h2>Part 2. Community scale</h2>
 {''.join(block(k) for k in o['part2'])}
+{('<h2>Part 3. Downstream cascade</h2>' + ''.join(block(k) for k in o['part3'])) if o.get('part3') else ''}
 </main></body></html>"""
 out = os.path.join(D, "results.html")
 open(out, "w", encoding="utf-8").write(page)

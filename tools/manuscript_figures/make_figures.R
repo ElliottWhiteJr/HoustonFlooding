@@ -1,8 +1,10 @@
 #!/usr/bin/env Rscript
 # Manuscript-style tables and figures for the HCFCD study region (runoff model + community scale),
 # laid out like the submitted manuscript's Tables 1-2 and Figures 2-8, plus matching socioeconomic ones.
-#   Rscript tools/manuscript_figures/make_figures.R [results_dir]
+#   Rscript tools/manuscript_figures/make_figures.R [results_dir] [cascade_core_dir [cascade_upstream_dir]]
 # Default results_dir: analysis/results_hcfcd_watershed_pfds_zonal (run with socio=true). Run from the repo root.
+# The optional cascade folders (zone_level = huc12; study = hcfcd with socio = true, and study = hcfcd_upstream) add
+# Part 3, the downstream cascade: Figures 14-16 (built by tools/cascade_figures/make_cascade_figures.R) and Table 11.
 # Writes PNG figures (300 dpi), CSV tables and one Word document to analysis/manuscript_figures/ (gitignored).
 invisible(suppressWarnings(Sys.setlocale("LC_CTYPE", "C.UTF-8")))   # so plot text can show R\u00b2 under a POSIX locale
 Sys.setenv(PROJ_NETWORK = "OFF")   # as in the notebook: unreachable PROJ grids can silently corrupt transformations
@@ -10,6 +12,7 @@ suppressMessages({ library(sf); library(terra); library(officer); library(flexta
 sf_proj_network(FALSE)
 args <- commandArgs(TRUE)
 RES <- if (length(args)) args[1] else "analysis/results_hcfcd_watershed_pfds_zonal"
+CASC <- if (length(args) > 1) args[2] else NULL; CASC_UP <- if (length(args) > 2) args[3] else NULL
 OUT <- "analysis/manuscript_figures"; dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 rd <- function(f) read.csv(file.path(RES, f), check.names = FALSE, stringsAsFactors = FALSE)
 info <- jsonlite::read_json(file.path(RES, "00_RUN_INFO.json"))
@@ -20,7 +23,7 @@ WRS_DEF <- if (UNDEV) "wetland potential classes 5-9 on undeveloped land only, k
 ST <- c("1h_1yr", "1h_100yr", "1h_500yr"); SL <- setNames(c("1-year", "100-year", "500-year"), ST)
 SCOL <- setNames(c("#e69500", "#d6185e", "#6a3d9a"), ST)
 short <- function(z) sub(" \\([^)]*\\)$", "", z)
-fmt <- function(x, d = 1) formatC(x, format = "f", digits = d, big.mark = ",")
+fmt <- function(x, d = 1) ifelse(is.na(x), "\u2014", formatC(as.numeric(x), format = "f", digits = d, big.mark = ","))
 PNG <- function(name, w, h, code) {
   f <- file.path(OUT, paste0(name, ".png"))
   png(f, width = w, height = h, units = "in", res = 300, type = if (capabilities("cairo")) "cairo" else "Xlib")
@@ -539,6 +542,51 @@ t5 <- do.call(rbind, lapply(names(bl), function(b) { r <- data.frame(Measure = b
 tabs$t5 <- list(title = "Table 5. Concentration index of modeled benefits across residents ranked by social vulnerability and by household income.", df = t5,
   note = "Population-weighted concentration index with bootstrap 5-95% range over block groups. Positive: benefit concentrated among more disadvantaged residents (higher SVI, lower income); negative: among less disadvantaged; 0 = even.")
 
+# ================================================================== Part 3: downstream cascade (optional)
+if (!is.null(CASC)) {
+  st <- system2("Rscript", c("tools/cascade_figures/make_cascade_figures.R", CASC, CASC_UP))
+  if (st != 0) stop("tools/cascade_figures/make_cascade_figures.R failed")
+  CF <- "analysis/cascade_figures"; rc <- function(d, f) read.csv(file.path(d, f), stringsAsFactors = FALSE)
+  cz <- rc(CASC, "23_cascade_zones.csv"); crz <- rc(CASC, "24_cascade_restoration_zones.csv")
+  crg <- if (file.exists(file.path(CASC, "25_cascade_cn_range.csv"))) rc(CASC, "25_cascade_cn_range.csv") else NULL
+  t1c <- rc(CF, "tableC1_receiving_units.csv"); t3c <- rc(CF, "tableC3_communities.csv"); t4c <- rc(CF, "tableC4_restoration_units.csv")
+  S100 <- "1h_100yr"; rcv <- t1c[t1c$domain == "HCFCD only" & t1c$storm == S100, ]; rst <- t4c[t4c$domain == "HCFCD only" & t4c$storm == S100, ]
+  reg <- function(d, st) c(added = sum(d$dV_local_Mm3[d$storm == st]), base = sum(d$V1996_Mm3[d$storm == st]),
+                           wet = sum(d$dV_local_wetland_loss_Mm3[d$storm == st]))
+  rg <- reg(cz, S100); av <- sum(crz$avoided_local_Mm3[crz$storm == S100])
+  cp <- function(src, dst) { f <- file.path(OUT, paste0(dst, ".png")); file.copy(file.path(CF, paste0(src, ".png")), f, overwrite = TRUE); f }
+  main_share <- range(rcv$share_from_upstream_pct[rcv$type == "main stem"])
+  figs$f14 <- list(file = cp("figC2_outlet_volume_increase", "fig14_cascade_outlet_increase"), caption = sprintf(
+    "Figure 14. Increase since 1996 in the runoff volume passing each HUC12 subwatershed's outlet, for the 1-hour 100-year storm: runoff added by land-cover change in the unit and in every unit upstream of it, against the 1996 runoff of the same area. Land-cover change added %s million m3 (+%s%%) across the HCFCD watersheds, %s%% of it from wetland loss. Added runoff is passed downstream unchanged (no channel, floodplain or reservoir storage), so values are upper bounds on added volume, not changes in peak flow or flood depth. Arrows show where each unit drains; arrow width scales with the added volume at the outlet. Grey: bay and Gulf frontal units, treated as receiving waters. %s",
+    fmt(rg[["added"]]), fmt(rg[["added"]] / rg[["base"]] * 100), fmt(rg[["wet"]] / rg[["added"]] * 100, 0),
+    if (!is.null(CASC_UP)) "(a) HCFCD watersheds; (b) including the 34 HUC12s upstream on the San Jacinto." else ""))
+  figs$f15 <- list(file = cp("figC7_restoration_offset", "fig15_cascade_restoration_offset"), caption = sprintf(
+    "Figure 15. Runoff avoided by restoration on undeveloped land, passed downstream in the same way, as a percentage of the runoff added since 1996 at each unit's outlet (1-hour 100-year storm; restored wetlands CN = 1; upper bound). Restoration avoids %s million m3 across the HCFCD watersheds and fully offsets the added volume in %d of %d receiving units.%s",
+    fmt(av), sum(rst$units_upstream > 0 & rst$offset_of_added_pct >= 100, na.rm = TRUE), sum(rst$units_upstream > 0),
+    if (!is.null(CASC_UP)) " (a) HCFCD watersheds; (b) including the area upstream on the San Jacinto." else ""))
+  if (file.exists(file.path(CF, "figC5_communities.png")))
+    figs$f16 <- list(file = cp("figC5_communities", "fig16_cascade_communities"), caption = sprintf(
+      "Figure 16. Receiving subwatersheds in the HCFCD watersheds: share of their added runoff that comes from units upstream, against population-weighted social vulnerability (CDC SVI 2022, Texas percentile). Circle area is proportional to residents; blue marks main-stem units (20 or more units upstream). %s of %s million residents live in units where most added runoff comes from upstream, %s million of them in units with above-median SVI.",
+      fmt(t3c$value[2] / 1e6), fmt(t3c$value[1] / 1e6), fmt(t3c$value[3] / 1e6)))
+  # key receiving points: the receiving units with the largest added volume at their outlet (not hard-coded, so the
+  # table works for any study area); main-stem units first
+  kz <- cz[cz$storm == S100 & cz$n_upstream_units > 0 & cz$in_study_core & as.character(cz$huc12) %in% as.character(rcv$huc12), ]
+  kz <- kz[order(-kz$dV_at_outlet_Mm3), ]; kz <- head(kz[!duplicated(kz$group), ], 6)   # the outlet unit of the six largest watersheds
+  key <- setNames(short(kz$zone), as.character(kz$huc12))
+  gr <- function(h, f) { if (is.null(crg)) return(NA_real_); x <- crg[as.character(crg$huc12) == h & crg$storm == S100 & crg$f_to_anchor == f, ]; if (nrow(x)) x$offset_of_added_pct[1] else NA_real_ }
+  t11 <- do.call(rbind, lapply(names(key), function(h) {
+    a <- rcv[as.character(rcv$huc12) == h, ]; b <- rst[as.character(rst$huc12) == h, ]
+    data.frame(`Receiving unit` = key[[h]], Watershed = kz$group[match(h, as.character(kz$huc12))], `Units upstream` = a$units_upstream, `Outlet volume increase since 1996 (%)` = fmt(a$outlet_increase_pct),
+               `Share from upstream (%)` = fmt(a$share_from_upstream_pct, 0), `Restoration offset, CN = 1 (%)` = fmt(b$offset_of_added_pct, 0),
+               `Offset, wetlands halfway to grassland (%)` = fmt(gr(h, 0.5), 0), `Offset, grassland-like (%)` = fmt(gr(h, 1), 0),
+               check.names = FALSE)
+  }))
+  tg <- if (!is.null(crg)) { x <- crg[crg$storm == S100 & crg$in_study_core, ]; tapply(x$avoided_local_Mm3, x$f_to_anchor, sum) / tapply(x$added_local_Mm3, x$f_to_anchor, sum) * 100 } else NULL
+  tabs$t11 <- list(title = "Table 11. Downstream cascade at the main receiving point of the six HCFCD watersheds with the largest added volume (the receiving subwatershed with the largest added volume in each), 1-hour 100-year storm.", df = t11,
+    note = paste0("Upper bounds on volume: added and avoided runoff are passed downstream unchanged, with no storage or routing. Offset = runoff avoided by restoration upstream and in the unit, as a percentage of the runoff added there since 1996. The wetland CN range moves all wetland classes, existing and restored, toward grassland, so losses since 1996 shrink too.",
+                  if (!is.null(tg)) sprintf(" Across the HCFCD watersheds restoration offsets %s%% of the added runoff at CN = 1, %s%% halfway to grassland and %s%% grassland-like.", fmt(tg[["0"]], 0), fmt(tg[["0.5"]], 0), fmt(tg[["1"]], 0)) else ""))
+}
+
 # ================================================================== Word document
 for (n in names(tabs)) if (!is.null(tabs[[n]]$df)) write.csv(tabs[[n]]$df, file.path(OUT, paste0(sub("^t", "table", n), ".csv")), row.names = FALSE)
 style_tab <- function(df, bold = NULL) {
@@ -562,13 +610,19 @@ doc <- add_tab(doc, tabs$t2); for (k in c("f6", "f7", "f8")) doc <- add_fig(doc,
 doc <- body_add_break(doc)
 doc <- body_add_fpar(doc, fpar(ftext("Part 2. Community scale", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
 doc <- add_tab(doc, tabs$t3); doc <- add_tab(doc, tabs$t4); for (k in c("f9", "f10", "f11", "f12", "f13")) doc <- add_fig(doc, figs[[k]]); doc <- add_tab(doc, tabs$t5)
+if (!is.null(tabs$t11)) {
+  doc <- body_add_break(doc)
+  doc <- body_add_fpar(doc, fpar(ftext("Part 3. Downstream cascade", fp_text(bold = TRUE, font.size = 12, font.family = "Times New Roman"))))
+  for (k in intersect(c("f14", "f15", "f16"), names(figs))) doc <- add_fig(doc, figs[[k]]); doc <- add_tab(doc, tabs$t11)
+}
 docx <- file.path(OUT, "wetland_hcfcd_tables_figures.docx"); print(doc, target = docx)
 writeLines(vapply(figs, function(f) paste0(basename(f$file), "\t", f$caption), ""), file.path(OUT, "figure_captions.txt"))
 cat("wrote", docx, "and", length(figs), "figures,", length(tabs), "tables to", OUT, "\n")
 # Table titles, notes and bold rows, plus document order, for tools/manuscript_figures/build_html.py
-meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
+meta <- lapply(tabs[intersect(c("t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10", "t11"), names(tabs))], function(t) list(title = t$title, note = t$note, bold = if (length(t$bold)) as.integer(t$bold) else integer(0)))
 names(meta) <- sub("^t", "table", names(meta))
 jsonlite::write_json(list(tables = meta, order = list(
   part1 = c("table1", "fig02", "fig03", "fig04", "fig05", "table2", "fig06", "fig07", "fig08", if (!is.null(tabs$t6)) "table6", if (!is.null(tabs$t7)) "table7", if (!is.null(tabs$t8)) "table8", if (!is.null(tabs$t9)) "table9", if (!is.null(tabs$t10)) "table10"),
-  part2 = c("table3", "table4", "fig09", "fig10", "fig11", "fig12", "fig13", "table5"))),
+  part2 = c("table3", "table4", "fig09", "fig10", "fig11", "fig12", "fig13", "table5"),
+  part3 = if (!is.null(tabs$t11)) c(intersect(c("fig14", "fig15", "fig16"), sub("^f", "fig", names(figs))), "table11") else list())),
   file.path(OUT, "tables_meta.json"), auto_unbox = TRUE, pretty = TRUE, null = "null")
