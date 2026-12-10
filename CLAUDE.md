@@ -170,6 +170,17 @@ Real-run progress on the author's machine, study = hcfcd:
   fully offset); added runoff itself falls 48.2 -> 40.5 million m3 at f = 1. Manuscript Part 3 (Figs 14-16, Table 11) in
   make_figures.R. All four real runs re-run on the final code (results_paper15 replaces results/; reproduction unchanged);
   superseded folders moved to analysis/archive_superseded/ (gitignored, README inside); summary pages are a frozen snapshot.
+- 2026-12-10 (branch `scaling`): region mode (`study = "region"`, `region = "regions/<id>.json"`; chunk `data-region`).
+  Counties (TIGER 2022) -> WBD HUC12s kept whole if >= 50% inside (`unit_rule` "majority"; "clip" optional); groups and
+  zone_level = watershed units are HUC10s; drainage network per HUC8; socio state and buyout-lot counties from the region
+  file (HCAD lots exist for 48201 only). First region: `regions/houston_msa.json` (OMB 2023 MSA, 10 counties incl. San
+  Jacinto): 187 of 399 HUC12s, 25,723 km2, 48 HUC10s; 1,391 km2 of the counties fall in excluded units. Memory: ~61 M pixels
+  peaked at 10.4 GB (watershed) / 11.2 GB (HUC12) after writing retention rasters one at a time and freeing lc_series (a
+  15 GB machine was killed before). Runs: results_houston_msa_{watershed,huc12}_pfds_zonal_undev. 1-h 100-yr runoff cut
+  15.8% (full 26.5%), all 20 criteria pass; Chambers 54% and Liberty 34% vs Harris 6.4%. `tools/scaling/compare_overlap.R`
+  vs results_hcfcd_upstream_huc12_pfds_zonal_undev: 77 of 78 HCFCD HUC12s shared (Hurricane Creek-Mill Creek is only 3%
+  inside the MSA) with identical pixels, depths and BR; the region's higher medians move 7-14 units down a class (all
+  downward); the upper San Jacinto (Walker/Grimes) lies outside the MSA, so Lake Houston has 55 instead of 69 upstream units.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
