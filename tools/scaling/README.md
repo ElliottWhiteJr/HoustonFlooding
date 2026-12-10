@@ -22,3 +22,13 @@ Rscript tools/scaling/compare_overlap.R analysis/<region_results> analysis/<refe
 
 Matches HUC12s by code (from `23_cascade_zones.csv`) and writes `overlap_units.csv` and
 `overlap_summary.csv` (default `analysis/scaling_compare/`, gitignored).
+
+## Summary table across regions
+
+```bash
+Rscript tools/scaling/compare_regions.R [out_dir] [storm]
+```
+
+Reads every `analysis/regions/*.json`, uses `results_<id>_watershed_pfds_zonal_undev` (HUC10 units) and, for the
+cascade rows, `results_<id>_huc12_pfds_zonal_undev`; regions without a finished watershed run are skipped. Writes
+`regions_summary.csv` and `regions_summary.md` (default `analysis/scaling_compare/`, storm `1h_100yr`).
