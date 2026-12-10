@@ -112,12 +112,12 @@ Real-run progress on the author's machine, study = hcfcd:
   Monte Carlo, OAT, socio and the manuscript exports; full-vs-undeveloped comparisons are computed either way. Real run
   hcfcd watershed pfds_zonal socio with WRS_undeveloped (outdir results_hcfcd_watershed_pfds_zonal_undev): runoff cut
   6.5/9.2/9.8% (full 28.9/29.9/30.1%); median OR 9.1, median BR 1.4/3.6/4.2 pp; 19 of 20 criteria pass; no class changes
-  between storms; 11 HH watersheds (4 above-median SVI); BR with wetlands as grassland 4.9 -> 0.5 pp (100-yr);
+  between storms; 11 HH watersheds (4 above-median SVI); BR with wetlands as grassland 4.8 -> 0.5 pp (100-yr; base 4.849);
   concentration indices now negative (local -0.07 by SVI, -0.10 by income; watershed -0.12). Manuscript-style figures
   (tools/manuscript_figures) are built from this run; the full-WRS set is kept locally in analysis/manuscript_figures_fullWRS.
 - 2026-12-08: wetland CN range (`a_wet_range()`, 19_wetland_cn_range.csv; f = 0/0.25/0.5/1 toward the grassland anchor).
   Undeveloped-only run, 1-h 100-yr runoff cut 9.2/9.2/8.7/0.9%; 24-h 100-yr 11.2/10.0/6.1/0.3%; classes unchanged up to
-  f = 0.5, 19/19/17 of 23 kept at f = 1 (1-h storms). Manuscript Table 6, Table 4 grassland-like column, Fig 7 range bars.
+  f = 0.5 for 1-h storms (21 of 23 kept at 24-h 100-yr), 19/19/17 of 23 kept at f = 1 (1-h storms). Manuscript Table 6, Table 4 grassland-like column, Fig 7 range bars.
 - 2026-12-08: pixel-level significance tests replaced (section 8b). 20_effect_sizes.csv: region-wide BR and runoff cut with
   Monte Carlo 5-95% ranges (one-sided, because wetland CNs only move toward grassland), grassland-like values and the exact
   KS D (descriptive). 21_watershed_inference.csv: BR ~ 0 + storm + (1 | zone) (lmerTest), Bonferroni CIs and Holm p for storm
@@ -200,7 +200,10 @@ Real-run progress on the author's machine, study = hcfcd:
   cascade_summary.json identical. Headline numbers in manuscript/coauthor_reviewer_summary.md and methods.html checked one by
   one against the result files (`manuscript/check_reported_numbers.R`, gitignored): 138 of 138 match after two fixes in the
   documents (paper15 reproduction, which had quoted the equiv-1ft chunk's paper-derived 36.5/36.9/36.9%; converted area
-  792 -> 792.5 km2). A blind number trace (any value in any CSV) was tried and dropped: ~95% chance-match rate.
+  792 -> 792.5 km2). review_vs_reviewer_feedback.md and cascade_framing.md then checked the same way
+  (`manuscript/check_review_cascade_numbers.R`): 278 of 278 match after three fixes (base landscape BR 4.849 written as 4.9,
+  now 4.8; BR vs NFIP claims rho -0.07 was from the full-WRS run, now +0.09; class stability at f = 0.5 holds for 1-h storms
+  only, 21 of 23 at 24-h 100-yr). A blind number trace (any value in any CSV) was tried and dropped: ~95% chance-match rate.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
