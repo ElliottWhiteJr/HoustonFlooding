@@ -154,8 +154,9 @@ Real-run progress on the author's machine, study = hcfcd:
   +48.2 million m3 (+11.7%) in HCFCD, 25% from wetland loss; median receiving unit gets 67% of its added water from upstream,
   San Jacinto main stem/Lake Houston/Buffalo 94-99%; Lake Houston outlet volume +18.4% (HCFCD only) / +11.2% (with upstream).
   Figures and tables: `tools/cascade_figures/make_cascade_figures.R <core_dir> [upstream_dir]` -> analysis/cascade_figures/.
-  Bay/Gulf-frontal units (land < 25 km2, or >= 30% open water with >= 20 upstream units, except dams/reservoirs/lakes) are
-  receiving waters and are left out of the transfers. Write-up: manuscript/cascade_framing.md (gitignored; trimmed
+  Bay/Gulf-frontal units (>= 20 upstream units and either land < 25 km2 or >= 30% open water, except units named for a
+  dam/reservoir/lake) are receiving waters and are left out of the transfers (figure script only; small edge slivers without
+  a large upstream area stay tributaries, fixed 2026-12-10). Analyst choices, to be stated in the methods (D12). Write-up: manuscript/cascade_framing.md (gitignored; trimmed
   to a 7-page draft section, figures C2, C5, C7). Authors: the cascade stays a section for now (2026-12-09).
 - 2026-12-09: restoration through the cascade (`a_cascade_restoration()`; 24_cascade_restoration_zones/pairs.csv; main
   scenario, avoided = present - restored, passed downstream the same way; offset_of_added_pct and net_vs_1996 vs the loss

@@ -14,7 +14,8 @@ OUT <- "analysis/cascade_figures"; dir.create(OUT, showWarnings = FALSE, recursi
 ST <- "1h_100yr"; STL <- c(`1h_1yr` = "1-h 1-yr", `1h_100yr` = "1-h 100-yr", `1h_500yr` = "1-h 500-yr",
                            `24h_100yr` = "24-h 100-yr", `24h_500yr` = "24-h 500-yr")
 MAIN_STEM <- 20      # units with at least this many units upstream carry a main river (San Jacinto, Ship Channel)
-SMALL_LAND <- 25     # km2: bay- and Gulf-frontal units with this little land are receiving waters, not communities
+SMALL_LAND <- 25     # km2: main-stem-sized units with this little land are bay/Gulf frontal receiving waters, not communities
+                     # (small units without a large upstream area are edge slivers clipped by the study boundary: kept as tributaries)
 BAY_WATER <- 30      # % open water: main-stem-sized units this wet are Galveston Bay or Gulf frontal units (receiving waters)
 short <- function(z) sub(" \\(([0-9]{12})\\)$", "", z)
 fmt <- function(x, d = 1) formatC(x, format = "f", digits = d, big.mark = ",")
@@ -31,7 +32,8 @@ load_run <- function(dir) {
   cov <- read.csv(file.path(dir, "00_coverage.csv")); ow <- cov$open_water_pct[match(z$zone, cov$zone)]
   # receiving waters: units with little land, or mostly-water units that the WBD routes the whole basin through
   # (units named for a dam, reservoir or lake, e.g. Lake Houston at "San Jacinto Dam", are reservoirs on the main stem)
-  bay <- z$land_km2 < SMALL_LAND | (ow >= BAY_WATER & z$n_upstream_units >= MAIN_STEM & !grepl("Dam|Reservoir|Lake", z$zone))
+  big <- z$n_upstream_units >= MAIN_STEM
+  bay <- big & (z$land_km2 < SMALL_LAND | (ow >= BAY_WATER & !grepl("Dam|Reservoir|Lake", z$zone)))
   z$type <- ifelse(bay, "bay/Gulf frontal", ifelse(z$n_upstream_units >= MAIN_STEM, "main stem", "tributary"))
   g <- st_read(file.path(dir, "17_zones.gpkg"), quiet = TRUE); names(g)[names(g) == "name"] <- "zone"
   rf <- file.path(dir, "24_cascade_restoration_zones.csv")
