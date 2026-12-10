@@ -34,6 +34,7 @@ one <- function(cfg_file) {
     "HUC12 units" = if (!is.null(rd(dh, "00_coverage.csv"))) nrow(rd(dh, "00_coverage.csv")) else NA,
     "Units area (km2)" = sum(cv$pixels) * 900 / 1e6,
     "Open water (% of unit area)" = weighted.mean(cv$open_water_pct, cv$pixels),
+    "No soil group in SSURGO (% of unit area)" = weighted.mean(cv$soil_nodata_pct, cv$pixels),
     "Design depth, min-max (mm)" = sprintf("%.0f-%.0f", min(dep[[dcol]]), max(dep[[dcol]])),
     "Runoff today (million m3)" = u[["V"]],
     "Runoff cut, undeveloped only (%)" = 100 * u[["A"]] / u[["V"]],

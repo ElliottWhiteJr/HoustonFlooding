@@ -201,6 +201,13 @@ Real-run progress on the author's machine, study = hcfcd:
   for the authors). 17/20 criteria (watershed), 18/20 (HUC12). Added runoff 1996-2021 +19.2% (35% wetland loss); restoration
   fully offsets it in 9 of 32 receiving units. 3.2 M residents; concentration index +0.01 (SVI), -0.17 (income).
   `tools/scaling/compare_regions.R` writes the cross-region table (analysis/scaling_compare/regions_summary.md).
+- 2026-12-10 (branch `scaling`): Milwaukee MSA (`regions/milwaukee_msa.json`, CBSA 33340: Milwaukee, Ozaukee, Washington,
+  Waukesha; Wisconsin SVI; C-CAP and wetland potential cover all four counties). 52 HUC12s / 19 HUC10s, 3,687 km2; 1-h 100-yr
+  depths 71-77 mm; ~2 GB, 2-3 min per run. SSURGO gives no hydrologic group for 9% of the area (urban land: Kinnickinnic 77%,
+  Menomonee and lower Milwaukee 23-24%), which is excluded. 1-h 100-yr: runoff cut 5.1% (full 9.4%); median OR 5.1, BR 1.5 pp;
+  all 20 criteria pass at both levels. Added runoff 1996-2021 +2.7% (10% wetland loss); offset in 18 of 24 receiving units.
+  0.96 M residents; local gain 0.19 pp in the most vulnerable SVI fifth vs 0.64 overall; concentration index -0.30 (SVI),
+  -0.23 (income), the most regressive of the four regions.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
