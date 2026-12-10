@@ -216,7 +216,7 @@ region <- function(run, core_only = FALSE) {
   a[match(names(STL), a$storm), ]
 }
 summ <- list(storm_focus = ST, core = list(run = core$info$study, units = length(unique(core$z$zone)),
-                                           region = region(core), receivers = sum(core$z$storm == ST & core$z$n_upstream_units > 0)))
+                                           region = region(core), receivers = sum(core$z$storm == ST & core$z$n_upstream_units > 0 & core$z$type != "bay/Gulf frontal")))
 if (!is.null(up)) summ$upstream <- list(run = up$info$study, units = length(unique(up$z$zone)),
                                         units_upstream_of_hcfcd = sum(up$z$storm == ST & !up$z$in_study_core),
                                         region_all = region(up), region_hcfcd_units = region(up, TRUE))

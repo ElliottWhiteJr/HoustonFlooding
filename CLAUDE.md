@@ -140,8 +140,8 @@ Real-run progress on the author's machine, study = hcfcd:
   hydrologic group, after at f = 0 / 0.5 / 1, both scenarios); manuscript Table 10. Undeveloped run: 792.5 km2 converted
   (pasture 34%, evergreen forest 20%), mean CN 71.1 -> 1 (34.9 halfway, 68.7 grassland-like); soils A/B/C/D 6/18/41/35%.
 - Summary pages for co-authors are built by `tools/summary_pages/` (see its README); output in
-  `analysis/summary_pages/` (gitignored). Their narrative text reflects results as of 2026-12-08.
-- The reviewer-response document lives in `manuscript/review_vs_reviewer_feedback.md` (gitignored; Updates 1-8 so far);
+  `analysis/summary_pages/` (gitignored). They are a frozen snapshot of the 2026-12-08 runs and read analysis/archive_superseded/.
+- The reviewer-response document lives in `manuscript/review_vs_reviewer_feedback.md` (gitignored; Updates 1-9 so far);
   build its HTML/PDF with `tools/review_doc/build.sh manuscript/review_vs_reviewer_feedback.md`.
 - 2026-12-09: literature comparison drafted in `manuscript/literature_comparison.md` (gitignored; Update 8 of the review
   document). 9 core studies plus 9 dropped rows; numbers come from search-result abstracts (journal sites were blocked) and
@@ -151,7 +151,7 @@ Real-run progress on the author's machine, study = hcfcd:
   added runoff V(2021 LC) - V(1996 LC) is passed unchanged to every downstream unit, a volume upper bound (no routing or
   attenuation). `study = "hcfcd_upstream"` adds the 34 HUC12s upstream of HCFCD (whole units, upstream search within
   1204). Runs: results_hcfcd_huc12_pfds_zonal_undev (socio) and results_hcfcd_upstream_huc12_pfds_zonal_undev. 1-h 100-yr:
-  +48.2 million m3 (+11.7%) in HCFCD, 25% from wetland loss; median receiving unit gets 67% of its added water from upstream,
+  +48.2 million m3 (+11.7%) in HCFCD, 25% from wetland loss; median receiving unit gets 63% of its added water from upstream,
   San Jacinto main stem/Lake Houston/Buffalo 94-99%; Lake Houston outlet volume +18.4% (HCFCD only) / +11.2% (with upstream).
   Figures and tables: `tools/cascade_figures/make_cascade_figures.R <core_dir> [upstream_dir]` -> analysis/cascade_figures/.
   Bay/Gulf-frontal units (>= 20 upstream units and either land < 25 km2 or >= 30% open water, except units named for a
@@ -161,10 +161,15 @@ Real-run progress on the author's machine, study = hcfcd:
 - 2026-12-09: restoration through the cascade (`a_cascade_restoration()`; 24_cascade_restoration_zones/pairs.csv; main
   scenario, avoided = present - restored, passed downstream the same way; offset_of_added_pct and net_vs_1996 vs the loss
   cascade). 1-h 100-yr, HCFCD only: avoided 42.0 vs added 48.2 million m3; restoration fully offsets the outlet increase in
-  16 of 42 receiving units (37 of 42 at 24-h 100-yr); Lake Houston 87% (118% with the upstream area), Buffalo 64%, lower
+  17 of 43 receiving units (38 of 43 at 24-h 100-yr); Lake Houston 87% (118% with the upstream area), Buffalo 64%, lower
   Greens 61%, Ship Channel 52%. Figures C6/C7 and tableC4 from make_cascade_figures.R.
 - 2026-12-09: a USGS gauge check of the cascade volume bound was built and then dropped at the authors' request (scope).
   The script is in git history only (tools/gauge_check/gauge_check.R, removed after commit ec2f98f); do not restore it unless asked.
+- 2026-12-10: cascade wetland CN range (`cascade-cn-range` chunk, 25_cascade_cn_range.csv; loss and restoration cascades at
+  f = 0 / 0.5 / 1 toward grassland). 1-h 100-yr: restoration offsets 87 / 84 / 10% of the added runoff (17 / 17 / 7 of 43 units
+  fully offset); added runoff itself falls 48.2 -> 40.5 million m3 at f = 1. Manuscript Part 3 (Figs 14-16, Table 11) in
+  make_figures.R. All four real runs re-run on the final code (results_paper15 replaces results/; reproduction unchanged);
+  superseded folders moved to analysis/archive_superseded/ (gitignored, README inside); summary pages are a frozen snapshot.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
