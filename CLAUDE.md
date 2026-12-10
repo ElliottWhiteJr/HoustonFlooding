@@ -192,6 +192,15 @@ Real-run progress on the author's machine, study = hcfcd:
   Sara units, low-BR forested B/C soils) and median-vs-tercile stability at 1-yr (0.67). Added runoff 1996-2021 is small
   (+2.3%, 72% from wetland loss), so restoration offsets it in 61 of 62 receiving units. Socio: 870k residents; local gain
   2.0 pp in the most vulnerable SVI fifth vs 3.5 overall; concentration index -0.15 (SVI), -0.11 (income).
+- 2026-12-10 (branch `scaling`): Tampa Bay MSA (`regions/tampa_bay_msa.json`, CBSA 45300: Hernando, Hillsborough, Pasco,
+  Pinellas; Florida SVI). Soil Data Access was down for ~10 min ("Login failed for user 'sdawebsql'. The account is disabled");
+  `sda_query()` now reports the ServiceException text and stops at once on such refusals (mock-server tested). 77 HUC12s /
+  25 HUC10s, 9,147 km2, 26% open water; ~4 GB, ~8 min per run once SSURGO is cached. 1-h 100-yr: runoff cut only 4.4% (full
+  21.3%) because 71% of the converted land is A or A/D (A/D resolved to A; mean CN before 46.7); region-wide BR 0.65 pp,
+  2.65 pp if dual soils act as D (Houston/Baton Rouge +10%): the dual-soil rule decides the Florida result (open question
+  for the authors). 17/20 criteria (watershed), 18/20 (HUC12). Added runoff 1996-2021 +19.2% (35% wetland loss); restoration
+  fully offsets it in 9 of 32 receiving units. 3.2 M residents; concentration index +0.01 (SVI), -0.17 (income).
+  `tools/scaling/compare_regions.R` writes the cross-region table (analysis/scaling_compare/regions_summary.md).
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
