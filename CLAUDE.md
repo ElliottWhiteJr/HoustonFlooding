@@ -227,10 +227,12 @@ Real-run progress on the author's machine, study = hcfcd:
   open a new line of criticism. The planning stance is "realistic idealism". Do not propose these extensions again unless asked.
 - Main scenario (2026-12-08): undeveloped land only (`main_scenario = "WRS_undeveloped"`); the full WRS, which also
   converts developed land, is reported as an upper bound.
+- D2, model framing (2026-12-10): the paper presents the model as a screening and ranking tool for runoff generation, not a
+  flood-mitigation estimate. A title change is not yet decided.
 
 ## Open questions for the authors (do not decide these silently)
-- Writing decisions D1-D3 and D5-D11 in `manuscript/coauthor_reviewer_summary.md` (2026-12-09; gitignored; supersedes
-  coauthor_summary_report.md): abstract numbers, model framing (confirm screening), role of the community analysis, class
+- Writing decisions D1, D3 and D5-D12 in `manuscript/coauthor_reviewer_summary.md` (2026-12-09; gitignored; supersedes
+  coauthor_summary_report.md): abstract numbers, role of the community analysis, class
   presentation, the original 15 subwatersheds, a land-ownership filter (now recommended as a limitation only), main text vs
-  supplement, literature table placement, storm set, and cascade presentation (D11). D4 (validation) is closed by the scope
-  decision. The report gives recommendations only; nothing is decided until the authors say so.
+  supplement, literature table placement, storm set, and cascade presentation (D11), cascade analyst choices (D12), plus how to present the C-CAP buyout finding (no reversion of
+  developed land). D4 (validation) is closed by the scope decision; D2 (screening framing) is decided. The report gives recommendations only; nothing is decided until the authors say so.
