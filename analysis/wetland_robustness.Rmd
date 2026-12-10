@@ -786,7 +786,15 @@ zones_raster <- function(gdf, grid) {
 sda_query <- function(query) {
   r <- POST(SDA_URL, UA, body = list(format = "JSON+COLUMNNAME", query = query),
             encode = "json", timeout(300))
-  stop_for_status(r)
+  if (http_error(r)) {                          # report the server's own message (SDA sends an XML ServiceException)
+    txt <- content(r, "text", encoding = "UTF-8")
+    msg <- sub("(?s).*<ServiceException>\\s*(.*?)\\s*</ServiceException>.*", "\\1", txt, perl = TRUE)
+    if (identical(msg, txt)) msg <- substr(txt, 1, 300)
+    msg <- gsub("&#39;", "'", gsub("&quot;", "\"", msg, fixed = TRUE), fixed = TRUE)
+    e <- simpleError(sprintf("Soil Data Access HTTP %d: %s", status_code(r), trimws(msg)))
+    class(e) <- c(if (grepl("Login failed|account is disabled|Service Unavailable", msg)) "sda_down", class(e))
+    stop(e)
+  }
   t <- fromJSON(content(r, "text", encoding = "UTF-8"), simplifyVector = FALSE)$Table
   if (is.null(t) || length(t) < 2) return(data.frame())
   cols <- unlist(t[[1]])
@@ -800,7 +808,7 @@ sda_tile <- function(xmin, ymin, xmax, ymax, depth = 0) {
               "FROM mupolygon mp INNER JOIN muaggatt ma ON ma.mukey = mp.mukey ",
               sprintf("WHERE mp.mupolygongeo.STIntersects(geometry::STGeomFromText('%s', 4326)) = 1", wkt))
   tryCatch(sda_query(q), error = function(e) {
-    if (depth >= 3) stop(e)
+    if (depth >= 3 || inherits(e, "sda_down")) stop(e)       # the service itself refused: splitting will not help
     xm <- (xmin + xmax) / 2; ym <- (ymin + ymax) / 2          # split into 4 and retry
     do.call(rbind, list(sda_tile(xmin, ymin, xm, ym, depth + 1), sda_tile(xm, ymin, xmax, ym, depth + 1),
                         sda_tile(xmin, ym, xm, ymax, depth + 1), sda_tile(xm, ym, xmax, ymax, depth + 1)))
@@ -2077,8 +2085,9 @@ a_socio_buyouts <- function(lot_px, lulc_raw, wetpot, m_conv, zones, bg_px, d, n
 # ------------------------------------------------------------- socioeconomic downloads (real mode)
 if (real && run_socio) {
   SOCIO_YEAR <- 2022                     # ACS 2018-2022 and SVI 2022 (the SVI is built from that ACS)
-  TIGER_URL <- function(layer) sprintf("https://www2.census.gov/geo/tiger/TIGER%d/%s/tl_%d_48_%s.zip",
-                                       SOCIO_YEAR, toupper(layer), SOCIO_YEAR, tolower(layer))
+  SOCIO_STATE <- "48"                    # Texas; every state-specific file and filter below uses this code
+  TIGER_URL <- function(layer) sprintf("https://www2.census.gov/geo/tiger/TIGER%d/%s/tl_%d_%s_%s.zip",
+                                       SOCIO_YEAR, toupper(layer), SOCIO_YEAR, SOCIO_STATE, tolower(layer))
   ACS_URL <- function(tbl) sprintf("https://www2.census.gov/programs-surveys/acs/summary_file/%d/table-based-SF/data/5YRData/acsdt5y%d-%s.dat",
                                    SOCIO_YEAR, SOCIO_YEAR, tolower(tbl))
   SVI_URL <- sprintf("https://svi.cdc.gov/Documents/Data/%d/csv/states/Texas.csv", SOCIO_YEAR)   # Texas ranking
@@ -2104,7 +2113,7 @@ if (real && run_socio) {
   # TIGER block groups (2020 geography) that intersect the study area, with GEOID and land area.
   fetch_blockgroups <- function(gdf) {
     zf <- fetch_file(TIGER_URL("bg"), file.path(DATA, "socio", basename(TIGER_URL("bg"))), 1e6)
-    ex <- file.path(DATA, "socio", "bg"); if (!dir.exists(ex)) unzip(zf, exdir = ex)
+    ex <- file.path(DATA, "socio", paste0("bg_", SOCIO_STATE)); if (!dir.exists(ex)) unzip(zf, exdir = ex)   # one folder per state
     bg <- st_read(list.files(ex, "\\.shp$", full.names = TRUE)[1], quiet = TRUE)
     fp <- st_transform(st_union(st_make_valid(gdf)), st_crs(bg))
     bg <- bg[lengths(st_intersects(bg, fp)) > 0, c("GEOID", "ALAND")]
@@ -2117,8 +2126,9 @@ if (real && run_socio) {
   acs_table <- function(tbl, geoids) {
     f <- fetch_file(ACS_URL(tbl), file.path(DATA, "socio", basename(ACS_URL(tbl))), 1e6)
     x <- readLines(f); hdr <- strsplit(x[1], "|", fixed = TRUE)[[1]]
-    x <- x[startsWith(x, "1500000US48")]
-    if (!length(x)) stop("ACS table ", tbl, ": no block-group rows (GEO_ID 1500000US48...) found in ", f, call. = FALSE)
+    pre <- paste0("1500000US", SOCIO_STATE)                          # block groups of the study state
+    x <- x[startsWith(x, pre)]
+    if (!length(x)) stop("ACS table ", tbl, ": no block-group rows (GEO_ID ", pre, "...) found in ", f, call. = FALSE)
     m <- do.call(rbind, strsplit(x, "|", fixed = TRUE)); colnames(m) <- hdr
     m <- m[sub("^1500000US", "", m[, "GEO_ID"]) %in% geoids, , drop = FALSE]
     d <- as.data.frame(m, stringsAsFactors = FALSE); d$GEOID <- sub("^1500000US", "", d$GEO_ID)
@@ -2135,6 +2145,7 @@ if (real && run_socio) {
     a$income <- i$B19013_E001[match(geoids, i$GEOID)]; a$income[a$income < 0] <- NA     # suppressed values are negative
     tt <- t[match(geoids, t$GEOID), ]; a$hh <- tt$B25003_E001; a$renter_pct <- tt$B25003_E003 / pmax(tt$B25003_E001, 1) * 100
     miss <- sum(is.na(a$pop)); if (miss) warning(miss, " block groups have no ACS population row")
+    if (miss > length(geoids) / 2) stop(miss, " of ", length(geoids), " block groups have no ACS population row; check the state filter", call. = FALSE)
     a
   }
   fetch_svi <- function() {
@@ -2258,7 +2269,8 @@ if (run_socio) {
   sben <- a_socio_benefit(sd)
   starg <- a_socio_targeting(sd, sbg$xt, zone_names, orbr, storm_focus)
   sexp <- a_socio_exposure(sd)
-  sbuy <- a_socio_buyouts(lot_px, inp$lulc21, inp$wetpot, convertible(lulc, inp$wetpot, MAIN == "WRS_undeveloped"), zones, bg_px, sd, zone_names, orbr, storm_focus)
+  has_lots <- length(lot_px) > 0           # no parcel data -> the buyout linkage is skipped
+  sbuy <- if (has_lots) a_socio_buyouts(lot_px, inp$lulc21, inp$wetpot, convertible(lulc, inp$wetpot, MAIN == "WRS_undeveloped"), zones, bg_px, sd, zone_names, orbr, storm_focus)
 }
 ```
 
@@ -2309,7 +2321,8 @@ if (run_socio) {
 ## Buyout linkage
 
 ```{r socio-buyouts}
-if (run_socio) {
+if (run_socio && !has_lots) cat("No buyout-proxy lots were read; buyout linkage skipped.\n")
+if (run_socio && has_lots) {
   cat(sprintf("%d buyout-proxy lots inside the study area (%d outside or unlocated). %.1f%% sit on wetland-potential classes 5-9; %.1f%% are converted in the WRS.\n",
               sbuy$n_lots, sbuy$n_outside, sbuy$share_wetpot_5to9_pct, sbuy$share_convertible_pct))
   knitr::kable(sbuy$cover[order(-sbuy$cover$Freq), ], digits = 1, row.names = FALSE, col.names = c("C-CAP 2021 group", "lots", "share %"),
@@ -2352,9 +2365,11 @@ if (exists("grp")) w(grp, "10_groups.csv"); if (exists("pfds_sp") && !is.null(pf
 if (run_socio) {
   w(sd, "14_socio_blockgroups.csv"); w(sben$groups, "14_socio_benefit_groups.csv"); w(sben$conc, "14_socio_concentration.csv")
   w(starg, "14_socio_targeting_units.csv"); w(sexp, "14_socio_exposure.csv")
-  for (k in c("cover", "wetpot", "by_class", "by_svi")) w(sbuy[[k]], sprintf("14_socio_buyouts_%s.csv", k))
-  jsonlite::write_json(sbuy[c("n_lots", "n_outside", "share_convertible_pct", "share_wetpot_5to9_pct")],
-                       file.path(outdir, "14_socio_buyouts_summary.json"), auto_unbox = TRUE, pretty = TRUE)
+  if (has_lots) {
+    for (k in c("cover", "wetpot", "by_class", "by_svi")) w(sbuy[[k]], sprintf("14_socio_buyouts_%s.csv", k))
+    jsonlite::write_json(sbuy[c("n_lots", "n_outside", "share_convertible_pct", "share_wetpot_5to9_pct")],
+                         file.path(outdir, "14_socio_buyouts_summary.json"), auto_unbox = TRUE, pretty = TRUE)
+  }
 }
 # ---- manuscript-style exports (figures and tables built by tools/manuscript_figures/)
 shares <- data.frame(zone = zone_names, existing_pct = wetland_share(lulc, zones, soil, Z),
@@ -2394,11 +2409,12 @@ if (run_socio) {
   prof <- data.frame(zone = zone_names, population = colSums(share * wt), income_mean = pw(s$income),
                      minority_pct = pw(100 * (1 - s$white / pmax(s$pop, 1))),
                      renter_pct = if ("renter_pct" %in% names(s)) pw(s$renter_pct) else NA,
-                     svi_mean = pw(s$svi), buyout_lots = tabulate(zones[lot_px[okl]][zones[lot_px[okl]] >= 1], Z))
+                     svi_mean = pw(s$svi),
+                     buyout_lots = if (has_lots) tabulate(zones[lot_px[okl]][zones[lot_px[okl]] >= 1], Z) else NA)   # NA: no parcel data
   w(prof, "14_socio_unit_profile.csv")
   if (real) {
     st_write(bg[, "GEOID"], file.path(outdir, "14_socio_blockgroups.gpkg"), delete_dsn = TRUE, quiet = TRUE)
-    w(data.frame(x = xy[, 1], y = xy[, 2], year = lot_year), "14_socio_buyout_lots_xy.csv")
+    if (has_lots) w(data.frame(x = xy[, 1], y = xy[, 2], year = lot_year), "14_socio_buyout_lots_xy.csv")
   }
 }
 w(wrange, "19_wetland_cn_range.csv"); w(effects, "20_effect_sizes.csv"); w(winf, "21_watershed_inference.csv"); w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")
