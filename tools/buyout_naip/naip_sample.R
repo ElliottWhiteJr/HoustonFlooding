@@ -16,6 +16,11 @@
 #   B "long_after":   20 lots acquired 2001-2005 -> earliest and latest NAIP year (both after acquisition)
 # Per lot and image: mean NDVI inside the lot and the share of lot pixels with NDVI < NDVI_BARE (default 0.15;
 # an analyst choice for "not vegetated": roofs, pavement, bare soil), plus image chips for visual review.
+#
+# NDVI is SUPPLEMENTARY only: NAIP is not radiometrically calibrated between years and the 2024 flight shows dry,
+# brown grass, so the "bare" share rises after acquisition even where a house was replaced by grass. The evidence
+# is the visual coding of the chips in tools/buyout_naip/naip_visual_codes.csv (one row per sampled lot, coded by
+# eye on 2026-12-10: structure in the first/last image, cover in the last image, note). Re-code it if the sample changes.
 suppressMessages({ library(sf); library(terra); library(httr); library(jsonlite) })
 Sys.setenv(PROJ_NETWORK = "OFF"); sf_proj_network(FALSE)
 args <- commandArgs(TRUE)
