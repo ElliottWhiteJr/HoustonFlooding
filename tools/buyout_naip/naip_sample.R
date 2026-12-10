@@ -11,7 +11,8 @@
 # PC_BASE (environment variable) overrides the API base URL, for testing against a local mock server.
 #
 # Sample (seed 42), stratified by analysis unit in proportion to its lots:
-#   A "before_after": 40 lots acquired 2011-2021 -> latest NAIP year before the acquisition year and latest NAIP year
+#   A "before_after": 40 lots acquired 2013-2023 -> latest NAIP year before the acquisition year and latest NAIP year
+#                     (Planetary Computer NAIP for Texas covers 2012-2024, every second year)
 #   B "long_after":   20 lots acquired 2001-2005 -> earliest and latest NAIP year (both after acquisition)
 # Per lot and image: mean NDVI inside the lot and the share of lot pixels with NDVI < NDVI_BARE (default 0.15;
 # an analyst choice for "not vegetated": roofs, pavement, bare soil), plus image chips for visual review.
@@ -83,7 +84,7 @@ strat <- function(d, n) {
   while (sum(k) < n) { i <- which.max(table(d$zone) - k); k[i] <- k[i] + 1 }
   do.call(rbind, lapply(names(k)[k > 0], function(z) { e <- d[d$zone == z, ]; e[sample(nrow(e), min(k[[z]], nrow(e))), ] }))
 }
-sa <- strat(lots[lots$year >= 2011 & lots$year <= 2021, ], N_A); sa$group <- "before_after"
+sa <- strat(lots[lots$year >= 2013 & lots$year <= 2023, ], N_A); sa$group <- "before_after"
 sb <- strat(lots[lots$year >= 2001 & lots$year <= 2005, ], N_B); sb$group <- "long_after"
 smp <- rbind(sa, sb)
 write.csv(smp[, c("group", "lot", "HCAD_NUM", "legal", "year", "zone", "lon", "lat", "cat_before", "cat_last")],
