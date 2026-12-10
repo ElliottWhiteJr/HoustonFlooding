@@ -1,0 +1,14 @@
+{
+  "id": "houston_msa",
+  "name": "Greater Houston (Houston-Pasadena-The Woodlands MSA)",
+  "source": "OMB Core Based Statistical Areas, July 2023 delineation (CBSA 26420), 10 counties",
+  "counties": {
+    "48015": "Austin", "48039": "Brazoria", "48071": "Chambers", "48157": "Fort Bend", "48167": "Galveston",
+    "48201": "Harris", "48291": "Liberty", "48339": "Montgomery", "48407": "San Jacinto", "48473": "Waller"
+  },
+  "unit_rule": "majority",
+  "min_share": 0.5,
+  "svi_state": "Texas",
+  "lot_counties": ["48201"],
+  "notes": "HUC12s with at least half of their area inside the ten counties are kept whole and grouped by HUC10. Buyout lots (HCFCD-owned subdivision lots in HCAD parcels) exist for Harris County only, so the buyout statistics cover Harris County block groups only."
+}

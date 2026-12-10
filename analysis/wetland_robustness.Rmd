@@ -20,8 +20,10 @@ params:
   outdir: "results"
   huc12_codes: ""          # optional CSV (columns paper_name,huc12): select subwatersheds by HUC12 code
   study: "paper15"         # "paper15" = the paper's 15 HUC12s; "hcfcd" = all HCFCD watersheds (the study region);
-                           # "hcfcd_upstream" = whole HUC12s overlapping HCFCD plus every HUC12 upstream of them (zone_level huc12)
-  zone_level: "huc12"      # hcfcd only: "huc12" (HUC12s grouped by HCFCD watershed) or "watershed" (23 units)
+                           # "hcfcd_upstream" = whole HUC12s overlapping HCFCD plus every HUC12 upstream of them (zone_level huc12);
+                           # "region" = a set of counties defined in a region file (see `region`), HUC12s grouped by HUC10
+  region: ""               # study = region: path (relative to analysis/) of a region JSON, e.g. "regions/houston_msa.json"
+  zone_level: "huc12"      # hcfcd/region: "huc12" (HUC12s grouped by HCFCD watershed or HUC10) or "watershed" (those groups as units)
   huc12_clip: true         # hcfcd + huc12: clip HUC12s to the HCFCD footprint
   min_overlap_km2: 2       # hcfcd + huc12: drop HUC12 boundary slivers smaller than this
   hcfcd_file: ""           # hcfcd: optional local HCFCD watershed file, if the county GIS server is unreachable
@@ -687,6 +689,110 @@ fetch_huc12_upstream <- function(area, net, min_overlap_km2 = 2) {
 }
 ```
 
+## Region study areas (scaling beyond HCFCD)
+
+With `study: region`, the study area is a set of counties listed in a small JSON file in `analysis/regions/` (for example
+`regions/houston_msa.json`, the ten counties of the Houston-Pasadena-The Woodlands metropolitan area). There is no
+flood-control watershed layer for most regions, so WBD units play its part: HUC12s are the analysis units and HUC10s are
+the groups (`zone_level: watershed` uses the HUC10s as units). With `unit_rule: majority`, HUC12s with at least
+`min_share` of their area inside the counties are kept whole, so the domain follows watershed lines rather than county
+lines; `unit_rule: clip` clips them to the counties instead. The drainage network for the cascade is read for every HUC8
+the units touch. Cached files are named after the region id, so regions never share caches.
+
+```{r data-region, eval = real}
+# ------------------------------------------------------ 1c. region study areas (study = "region")
+WBD10_URL <- sub("/6/query$", "/5/query", WBD_URL)
+TIGER_COUNTY_URL <- "https://www2.census.gov/geo/tiger/TIGER2022/COUNTY/tl_2022_us_county.zip"
+
+# Download a file once, reporting the server's reply on failure (also used by the community-scale section).
+fetch_file <- function(url, dest, min_bytes = 1e4) {
+  if (file.exists(dest)) return(dest)
+  dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+  tmp <- paste0(dest, ".part"); on.exit(unlink(tmp), add = TRUE)
+  cat("downloading", url, "\n")
+  r <- tryCatch(GET(url, UA, write_disk(tmp, overwrite = TRUE), timeout(1800)), error = function(e) e)
+  if (inherits(r, "error")) stop("download failed: ", url, ": ", conditionMessage(r), call. = FALSE)
+  head_txt <- function() substr(paste(readLines(tmp, n = 5, warn = FALSE), collapse = " "), 1, 300)
+  if (status_code(r) >= 400) stop(sprintf("download failed: %s: HTTP %d. Reply starts: %s", url, status_code(r), head_txt()), call. = FALSE)
+  if (file.size(tmp) < min_bytes) stop(sprintf("download failed: %s: only %d bytes. Reply starts: %s", url, file.size(tmp), head_txt()), call. = FALSE)
+  file.rename(tmp, dest); dest
+}
+
+read_region <- function(path) {
+  if (!file.exists(path)) stop("region file not found: ", path, " (paths are relative to analysis/)", call. = FALSE)
+  cfg <- jsonlite::read_json(path, simplifyVector = TRUE)
+  miss <- setdiff(c("id", "name", "counties", "unit_rule"), names(cfg))
+  if (length(miss)) stop("region file ", path, " lacks: ", paste(miss, collapse = ", "), call. = FALSE)
+  if (!grepl("^[a-z0-9_]+$", cfg$id)) stop("region id must use lower-case letters, digits and _: ", cfg$id, call. = FALSE)
+  cfg$fips <- names(cfg$counties)
+  if (!length(cfg$fips) || !all(grepl("^[0-9]{5}$", cfg$fips))) stop("region counties must be keyed by 5-digit FIPS codes", call. = FALSE)
+  if (!cfg$unit_rule %in% c("majority", "clip")) stop("unit_rule must be 'majority' or 'clip'", call. = FALSE)
+  if (is.null(cfg$min_share)) cfg$min_share <- 0.5
+  cfg$states <- unique(substr(cfg$fips, 1, 2))
+  cfg
+}
+
+# County polygons (TIGER 2022, including water within county lines) for the region.
+fetch_region_counties <- function(cfg, out = file.path(DATA, sprintf("region_%s_counties.gpkg", cfg$id))) {
+  if (file.exists(out)) return(st_read(out, quiet = TRUE))
+  zf <- fetch_file(TIGER_COUNTY_URL, file.path(DATA, basename(TIGER_COUNTY_URL)), 1e6)
+  ex <- file.path(DATA, "tiger_county"); if (!dir.exists(ex)) unzip(zf, exdir = ex)
+  co <- st_read(list.files(ex, "\\.shp$", full.names = TRUE)[1], quiet = TRUE)
+  co <- co[co$GEOID %in% cfg$fips, c("GEOID", "NAME")]
+  miss <- setdiff(cfg$fips, co$GEOID)
+  if (length(miss)) stop("counties not found in TIGER 2022: ", paste(miss, collapse = ", "), call. = FALSE)
+  co <- st_transform(st_make_valid(co), 4326)
+  cat(sprintf("Region %s: %d counties, %.0f km2 including water\n", cfg$name, nrow(co),
+              sum(as.numeric(st_area(st_transform(co, 5070)))) / 1e6))
+  st_write(co, out, quiet = TRUE); co
+}
+
+# HUC12 analysis units of a region, grouped by HUC10 (group = "<HUC10 name> (<huc10>)").
+fetch_region_units <- function(cfg, min_overlap_km2 = 2, out = file.path(DATA, sprintf("region_%s_huc12.gpkg", cfg$id))) {
+  if (file.exists(out)) return(st_read(out, quiet = TRUE))
+  co <- fetch_region_counties(cfg); reg <- st_union(st_make_valid(st_transform(co, 5070)))
+  bb <- st_bbox(co)
+  env <- list(geometry = paste(bb[c("xmin", "ymin", "xmax", "ymax")], collapse = ","),
+              geometryType = "esriGeometryEnvelope", inSR = 4326, spatialRel = "esriSpatialRelIntersects")
+  h <- arcgis_geojson(WBD_URL, fields = "huc12,name,areasqkm,states", extra = env)
+  h <- h[!duplicated(h$huc12), ]
+  ha <- st_transform(st_make_valid(h), 5070)
+  hit <- lengths(st_intersects(ha, reg)) > 0
+  a_tot <- as.numeric(st_area(ha)) / 1e6
+  a_in <- vapply(seq_len(nrow(ha)), function(i) {
+    if (!hit[i]) return(0)
+    x <- suppressWarnings(st_intersection(st_geometry(ha)[i], reg)); if (length(x)) sum(as.numeric(st_area(x))) / 1e6 else 0
+  }, 0)
+  keep <- if (cfg$unit_rule == "majority") a_in / a_tot >= cfg$min_share else a_in >= min_overlap_km2
+  ha <- ha[keep, ]; ha$overlap_km2 <- a_in[keep]; ha$share_in_region <- (a_in / a_tot)[keep]
+  if (cfg$unit_rule == "clip") ha <- suppressWarnings(st_intersection(ha, reg))
+  h10 <- sort(unique(substr(ha$huc12, 1, 10)))
+  n10 <- do.call(rbind, lapply(split(h10, ceiling(seq_along(h10) / 100)), function(b)
+    st_drop_geometry(arcgis_geojson(WBD10_URL, sprintf("huc10 IN (%s)", paste0("'", b, "'", collapse = ",")), "huc10,name"))))
+  ha$huc10 <- substr(ha$huc12, 1, 10)
+  nm10 <- n10$name[match(ha$huc10, n10$huc10)]
+  if (anyNA(nm10)) stop("HUC10 names missing for: ", paste(unique(ha$huc10[is.na(nm10)]), collapse = ", "), call. = FALSE)
+  ha$group <- sprintf("%s (%s)", nm10, ha$huc10)
+  ha$wbd_name <- ha$name; ha$name <- sprintf("%s (%s)", ha$wbd_name, ha$huc12)
+  ha$in_hcfcd <- TRUE                      # every region unit is part of the study core (cascade column in_study_core)
+  ha <- st_transform(ha[, c("huc12", "name", "wbd_name", "areasqkm", "huc10", "group", "overlap_km2", "share_in_region", "in_hcfcd")], 4326)
+  cat(sprintf("Region %s: %d of %d intersecting HUC12s kept (%s), %.0f km2, in %d HUC10 groups; %.0f km2 of the counties left out\n",
+              cfg$id, nrow(ha), nrow(h), if (cfg$unit_rule == "majority") sprintf("whole units, >= %.0f%% inside", 100 * cfg$min_share) else "clipped",
+              sum(as.numeric(st_area(st_transform(ha, 5070)))) / 1e6, length(unique(ha$group)),
+              as.numeric(st_area(st_difference(reg, st_union(st_transform(ha, 5070))))) / 1e6))
+  st_write(ha, out, quiet = TRUE)
+  ha
+}
+
+# Watershed-level units of a region: its HUC12s dissolved by HUC10 (named like the groups).
+region_watersheds <- function(u) {
+  ws <- do.call(rbind, lapply(split(seq_len(nrow(u)), u$group), function(i)
+    st_sf(name = u$group[i[1]], huc10 = u$huc10[i[1]], n_huc12 = length(i), geometry = st_union(st_geometry(u)[i]))))
+  ws$area_km2 <- as.numeric(st_area(st_transform(ws, 5070))) / 1e6
+  ws[order(ws$name), ]
+}
+```
+
 ## Land cover and wetland potential (NOAA C-CAP)
 
 ```{r data-grid, eval = real}
@@ -863,9 +969,15 @@ parse_pfds <- function(text) {
 }
 
 fetch_pfds <- function(lat, lon, units = "metric") {
+  # replies are cached per point (data/pfds/), so re-runs and zone levels sharing points do not query again;
+  # only a reply that parses is cached
+  f <- file.path(DATA, "pfds", sprintf("pfds_%.4f_%.4f_%s.csv", lat, lon, units))
+  if (file.exists(f)) return(parse_pfds(readChar(f, file.size(f), useBytes = TRUE)))
   r <- http_get(PFDS_URL, query = list(lat = sprintf("%.4f", lat), lon = sprintf("%.4f", lon),
                                        data = "depth", units = units, series = "pds"))
-  parse_pfds(content(r, "text", encoding = "UTF-8"))
+  txt <- content(r, "text", encoding = "UTF-8"); pf <- parse_pfds(txt)
+  dir.create(dirname(f), recursive = TRUE, showWarnings = FALSE); writeChar(txt, f, eos = NULL, useBytes = TRUE)
+  pf
 }
 
 # rain = "pfds_zonal": NOAA Atlas 14 depths at a point inside each zone. Returns a data frame with one
@@ -968,7 +1080,15 @@ SYNTH_CN <- local({
 if (real) {
   ws <- NULL; group <- NULL; huc_net <- NULL
   if (params$study == "hcfcd_upstream" && params$zone_level != "huc12") stop("study = hcfcd_upstream needs zone_level = huc12")
-  if (params$study %in% c("hcfcd", "hcfcd_upstream")) {
+  if (params$study == "region") {
+    if (!nzchar(params$region)) stop("study = region needs region = <region JSON, e.g. regions/houston_msa.json>")
+    region <- read_region(params$region)
+    units <- fetch_region_units(region, params$min_overlap_km2)
+    ws <- region_watersheds(units)
+    if (params$zone_level == "huc12")
+      huc_net <- fetch_huc12_network(sort(unique(substr(units$huc12, 1, 8))), out = file.path(DATA, sprintf("region_%s_network.gpkg", region$id)))
+    gdf <- if (params$zone_level == "watershed") ws else units
+  } else if (params$study %in% c("hcfcd", "hcfcd_upstream")) {
     ws <- fetch_hcfcd_watersheds(local_file = params$hcfcd_file)
     if (params$zone_level == "huc12") huc_net <- fetch_huc12_network()
     gdf <- if (params$zone_level == "watershed") ws else if (params$study == "hcfcd_upstream")
@@ -984,7 +1104,7 @@ if (real) {
     gdf <- fetch_huc12(codes = codes)
   }
   gdf <- gdf[order(gdf$name), ]
-  if (params$study %in% c("hcfcd", "hcfcd_upstream") && params$zone_level != "watershed") group <- gdf$group
+  if (params$study %in% c("hcfcd", "hcfcd_upstream", "region") && params$zone_level != "watershed") group <- gdf$group
   grid <- master_grid(gdf)
   v <- function(r, fill) { x <- as.integer(values(r, mat = FALSE)); x[is.na(x)] <- fill; x }
   inp <- list(zones = v(zones_raster(gdf, grid), 0L), names = gdf$name, lulc21 = v(grid, -1L),
@@ -2053,7 +2173,7 @@ a_socio_exposure <- function(d) {
 
 # Buyout linkage: what the bought-out lots are now and whether the WRS would restore them.
 #   lot_px: pixel index of each lot; lulc_raw: C-CAP 2021 codes; m_conv: WRS-convertible mask.
-a_socio_buyouts <- function(lot_px, lulc_raw, wetpot, m_conv, zones, bg_px, d, names, orbr, storm) {
+a_socio_buyouts <- function(lot_px, lulc_raw, wetpot, m_conv, zones, bg_px, d, names, orbr, storm, lot_counties = NULL) {
   ok <- !is.na(lot_px) & lot_px >= 1 & lot_px <= length(zones); lp <- lot_px[ok]
   inz <- zones[lp] >= 1; lp <- lp[inz]
   grp <- names(LC_GROUP_CODES)[lc_group(lulc_raw[lp])]; grp[is.na(grp)] <- "Other"
@@ -2062,7 +2182,10 @@ a_socio_buyouts <- function(lot_px, lulc_raw, wetpot, m_conv, zones, bg_px, d, n
   wp <- as.data.frame(table(wetland_potential = wetpot[lp]), stringsAsFactors = FALSE)
   r <- orbr[orbr$storm == storm, ]; zl <- names[zones[lp]]
   by_class <- as.data.frame(table(class_median = r$class_median[match(zl, r$zone)]), stringsAsFactors = FALSE)
-  s <- d[d$storm == storm & d$w > 0, ]; s$svi_q <- wtile(s$svi, s$w)
+  s <- d[d$storm == storm & d$w > 0, ]
+  # lots exist only where parcel data were read (e.g. Harris County): rates per household use those block groups only
+  if (!is.null(lot_counties)) s <- s[substr(s$GEOID, 1, 5) %in% lot_counties, ]
+  s$svi_q <- wtile(s$svi, s$w)
   q <- s$svi_q[match(bg_px[lp], s$bg)]
   by_svi <- do.call(rbind, lapply(1:5, function(k) data.frame(svi_quintile = k, lots = sum(q == k, na.rm = TRUE),
                                                               households = sum(s$hh_in[s$svi_q == k], na.rm = TRUE))))
@@ -2077,29 +2200,22 @@ a_socio_buyouts <- function(lot_px, lulc_raw, wetpot, m_conv, zones, bg_px, d, n
 # ------------------------------------------------------------- socioeconomic downloads (real mode)
 if (real && run_socio) {
   SOCIO_YEAR <- 2022                     # ACS 2018-2022 and SVI 2022 (the SVI is built from that ACS)
-  TIGER_URL <- function(layer) sprintf("https://www2.census.gov/geo/tiger/TIGER%d/%s/tl_%d_48_%s.zip",
-                                       SOCIO_YEAR, toupper(layer), SOCIO_YEAR, tolower(layer))
+  # one state per run: Texas unless a region file names counties in another state
+  SOCIO_STATE <- if (exists("region") && !is.null(region$states)) region$states else "48"
+  SOCIO_STATE_NAME <- if (exists("region") && !is.null(region$svi_state)) region$svi_state else "Texas"
+  if (length(SOCIO_STATE) != 1) stop("the community-scale section handles one state per run; region has states ", paste(SOCIO_STATE, collapse = ", "))
+  TIGER_URL <- function(layer) sprintf("https://www2.census.gov/geo/tiger/TIGER%d/%s/tl_%d_%s_%s.zip",
+                                       SOCIO_YEAR, toupper(layer), SOCIO_YEAR, SOCIO_STATE, tolower(layer))
   ACS_URL <- function(tbl) sprintf("https://www2.census.gov/programs-surveys/acs/summary_file/%d/table-based-SF/data/5YRData/acsdt5y%d-%s.dat",
                                    SOCIO_YEAR, SOCIO_YEAR, tolower(tbl))
-  SVI_URL <- sprintf("https://svi.cdc.gov/Documents/Data/%d/csv/states/Texas.csv", SOCIO_YEAR)   # Texas ranking
+  SVI_URL <- sprintf("https://svi.cdc.gov/Documents/Data/%d/csv/states/%s.csv", SOCIO_YEAR, gsub(" ", "", SOCIO_STATE_NAME))   # state ranking
   NFIP_URL <- "https://www.fema.gov/api/open/v3/NfipClaims"
   HCAD_URL <- "https://www.gis.hctx.net/arcgis/rest/services/HCAD/Parcels/MapServer/0/query"
   # HCFCD-owned subdivision lots ("LT n BLK m"): HCFCD buys out flood-prone homes lot by lot, while its
   # channels and basins are mostly unplatted tracts ("TR ..."), so lots are a proxy for buyouts.
   HCAD_LOTS_WHERE <- "owner_name_1 LIKE '%FLOOD CONTROL%' AND (legal_dscr_1 LIKE 'LT %' OR legal_dscr_1 LIKE 'LTS %')"
 
-  fetch_file <- function(url, dest, min_bytes = 1e4) {
-    if (file.exists(dest)) return(dest)
-    dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
-    tmp <- paste0(dest, ".part"); on.exit(unlink(tmp), add = TRUE)
-    cat("downloading", url, "\n")
-    r <- tryCatch(GET(url, UA, write_disk(tmp, overwrite = TRUE), timeout(1800)), error = function(e) e)
-    if (inherits(r, "error")) stop("download failed: ", url, ": ", conditionMessage(r), call. = FALSE)
-    head_txt <- function() substr(paste(readLines(tmp, n = 5, warn = FALSE), collapse = " "), 1, 300)
-    if (status_code(r) >= 400) stop(sprintf("download failed: %s: HTTP %d. Reply starts: %s", url, status_code(r), head_txt()), call. = FALSE)
-    if (file.size(tmp) < min_bytes) stop(sprintf("download failed: %s: only %d bytes. Reply starts: %s", url, file.size(tmp), head_txt()), call. = FALSE)
-    file.rename(tmp, dest); dest
-  }
+  # fetch_file() is defined with the region helpers (section 1c)
 
   # TIGER block groups (2020 geography) that intersect the study area, with GEOID and land area.
   fetch_blockgroups <- function(gdf) {
@@ -2138,7 +2254,7 @@ if (real && run_socio) {
     a
   }
   fetch_svi <- function() {
-    f <- fetch_file(SVI_URL, file.path(DATA, "socio", sprintf("svi_%d_texas.csv", SOCIO_YEAR)), 1e5)
+    f <- fetch_file(SVI_URL, file.path(DATA, "socio", sprintf("svi_%d_%s.csv", SOCIO_YEAR, tolower(gsub(" ", "", SOCIO_STATE_NAME)))), 1e5)
     s <- read.csv(f, colClasses = c(FIPS = "character"))
     need <- c("FIPS", "RPL_THEMES", "RPL_THEME1", "RPL_THEME2", "RPL_THEME3", "RPL_THEME4")
     if (!all(need %in% names(s))) stop("SVI file columns have changed; missing: ", paste(setdiff(need, names(s)), collapse = ", "), call. = FALSE)
@@ -2178,7 +2294,7 @@ if (real && run_socio) {
   # Census 2010 -> 2020 block-group relationship file (Texas). NFIP claims carry a mix of 2010 and 2020
   # block-group IDs; 2010 IDs are split across the 2020 block groups they overlap, by shared land area.
   fetch_bg_relationship <- function() {
-    u <- "https://www2.census.gov/geo/docs/maps-data/data/rel2020/blkgrp/tab20_blkgrp20_blkgrp10_st48.txt"
+    u <- sprintf("https://www2.census.gov/geo/docs/maps-data/data/rel2020/blkgrp/tab20_blkgrp20_blkgrp10_st%s.txt", SOCIO_STATE)
     f <- fetch_file(u, file.path(DATA, "socio", basename(u)), 1e5)
     r <- read.table(f, sep = "|", header = TRUE, colClasses = "character", quote = "", fileEncoding = "UTF-8-BOM")
     r <- data.frame(bg10 = r$GEOID_BLKGRP_10, bg20 = r$GEOID_BLKGRP_20, part = as.numeric(r$AREALAND_PART))
@@ -2238,10 +2354,12 @@ if (run_socio) {
     claims <- fetch_nfip(counties)
     ca <- allocate_claims(claims, bg$GEOID, fetch_bg_relationship())
     attrs$claims_n <- ca$n; attrs$claims_paid <- ca$paid; claims_match_pct <- ca$matched_pct
-    lots <- fetch_hcfcd_lots()
-    xy <- st_coordinates(st_point_on_surface(st_transform(lots, crs(grid))))
-    lot_px <- cellFromXY(grid, xy)
-    lot_year <- lots$year
+    if (!exists("region") || "48201" %in% region$lot_counties) {   # buyout lots: HCAD parcels, Harris County only
+      lots <- fetch_hcfcd_lots()
+      xy <- st_coordinates(st_point_on_surface(st_transform(lots, crs(grid))))
+      lot_px <- cellFromXY(grid, xy)
+      lot_year <- lots$year
+    } else { lot_px <- integer(0); lot_year <- integer(0) }
   } else {
     syn <- synthetic_socio(inp); bg_px <- syn$bg_px; B <- syn$B; attrs <- syn$attrs; lot_px <- syn$lot_px
     lot_year <- sample(1990:2024, length(lot_px), TRUE); claims_match_pct <- NA
@@ -2258,7 +2376,8 @@ if (run_socio) {
   sben <- a_socio_benefit(sd)
   starg <- a_socio_targeting(sd, sbg$xt, zone_names, orbr, storm_focus)
   sexp <- a_socio_exposure(sd)
-  sbuy <- a_socio_buyouts(lot_px, inp$lulc21, inp$wetpot, convertible(lulc, inp$wetpot, MAIN == "WRS_undeveloped"), zones, bg_px, sd, zone_names, orbr, storm_focus)
+  sbuy <- a_socio_buyouts(lot_px, inp$lulc21, inp$wetpot, convertible(lulc, inp$wetpot, MAIN == "WRS_undeveloped"), zones, bg_px, sd, zone_names, orbr, storm_focus,
+                          lot_counties = if (real && exists("region")) region$lot_counties else NULL)
 }
 ```
 
@@ -2327,6 +2446,7 @@ outdir <- if (real) params$outdir else paste0(params$outdir, "_SYNTHETIC_selftes
 dir.create(outdir, showWarnings = FALSE)
 w <- function(x, f) write.csv(x, file.path(outdir, f), row.names = FALSE)
 jsonlite::write_json(list(mode = params$mode, synthetic = !real, study = params$study, zone_level = params$zone_level,
+                          region = if (real && exists("region")) region$id else NULL,
                           n_zones = Z, zone_examples = head(zone_names, 3), storms = as.list(storm_mid), rain = params$rain,
                           cn_table = if (real) params$cn_table else "SYNTH_CN (illustrative)", cn_rel = params$cn_rel, draws = params$draws,
                           wet_unc_max = params$wet_unc_max, wet_cn_anchor = params$wet_cn_anchor, main_scenario = MAIN, knit_time = format(Sys.time())),
