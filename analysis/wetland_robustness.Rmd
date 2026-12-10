@@ -441,9 +441,13 @@ HSG_CODE <- c(A = 1L, B = 2L, C = 3L, D = 4L, `B/D` = 5L, `C/D` = 6L, `A/D` = 7L
 
 http_get <- function(url, query = NULL, tries = 4) {
   for (k in seq_len(tries)) {
-    r <- tryCatch(GET(url, UA, query = query, timeout(180)), error = function(e) NULL)
-    if (!is.null(r) && status_code(r) < 400) return(r)
-    if (k == tries) stop(sprintf("GET failed: %s (status %s)", url, if (is.null(r)) "none" else status_code(r)))
+    r <- tryCatch(GET(url, UA, query = query, timeout(180)), error = function(e) e)
+    if (!inherits(r, "error") && status_code(r) < 400) return(r)
+    if (k == tries) {
+      why <- if (inherits(r, "error")) conditionMessage(r) else sprintf("HTTP %d. Reply starts: %s", status_code(r),
+               substr(gsub("\\s+", " ", content(r, "text", encoding = "UTF-8")), 1, 300))
+      stop(sprintf("GET failed after %d tries: %s: %s", tries, url, why), call. = FALSE)
+    }
     Sys.sleep(2^k)
   }
 }
@@ -754,7 +758,7 @@ fetch_region_units <- function(cfg, min_overlap_km2 = 2, out = file.path(DATA, s
   bb <- st_bbox(co)
   env <- list(geometry = paste(bb[c("xmin", "ymin", "xmax", "ymax")], collapse = ","),
               geometryType = "esriGeometryEnvelope", inSR = 4326, spatialRel = "esriSpatialRelIntersects")
-  h <- arcgis_geojson(WBD_URL, fields = "huc12,name,areasqkm,states", extra = env)
+  h <- arcgis_geojson(WBD_URL, fields = "huc12,name,areasqkm,states", extra = env, batch = 100)   # the WBD server fails on 500-polygon replies
   h <- h[!duplicated(h$huc12), ]
   ha <- st_transform(st_make_valid(h), 5070)
   hit <- lengths(st_intersects(ha, reg)) > 0
