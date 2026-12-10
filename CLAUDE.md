@@ -193,9 +193,9 @@ Real-run progress on the author's machine, study = hcfcd:
   structure in 2024; 2024 cover grass 11, grass with trees 12, trees 14, detention-basin earthworks 2, bare 1. Group B,
   20 lots bought 2001-2005 (NAIP 2012 vs 2024): no structure in either year; 3 Halls Bayou lots went from forest to
   herbaceous basin, 1 is used for parking by a neighbour. C-CAP 2021 still maps 30 of the 60 lots as developed, including
-  11 of 15 lots whose house was gone by 2020 imagery (bought by 2019) and 13 of 20 group B lots: C-CAP's developed class
-  never reverts, so it is not evidence against clearing. Buyout lots end up as grass or trees, not wetland (none looked
-  wet), which supports the grassland anchor. NDVI metrics are unreliable across NAIP years (2024 dry grass) and are
+  11 of the 15 house lots bought by 2019 (house gone in 2024; removal date not checked) and 13 of 20 group B lots: C-CAP's developed class
+  never reverts, so it is not evidence against clearing. Buyout lots end up as grass or trees, rarely wetland (one pond, one
+  wet meadow to shrubs), which supports the grassland anchor. NDVI metrics are unreliable across NAIP years (2024 dry grass) and are
   supplementary only. Decision for the authors whether to report this.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
