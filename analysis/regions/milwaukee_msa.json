@@ -1,0 +1,13 @@
+{
+  "id": "milwaukee_msa",
+  "name": "Greater Milwaukee (Milwaukee-Waukesha MSA)",
+  "source": "OMB Core Based Statistical Areas, July 2023 delineation (CBSA 33340), 4 counties (Census list1_2023.xlsx)",
+  "counties": {
+    "55079": "Milwaukee", "55089": "Ozaukee", "55131": "Washington", "55133": "Waukesha"
+  },
+  "unit_rule": "majority",
+  "min_share": 0.5,
+  "svi_state": "Wisconsin",
+  "lot_counties": [],
+  "notes": "HUC12s with at least half of their area inside the four counties are kept whole and grouped by HUC10. Lake Michigan open-water units fall outside the counties and are dropped. No parcel-based buyout proxy exists for Wisconsin, so the buyout-lot statistics are skipped."
+}
