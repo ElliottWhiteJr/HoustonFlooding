@@ -35,11 +35,11 @@ P15=rd('results','01_scenarios.csv'); full=[r for r in P15 if r['scenario']=='WR
 T2={'Cedar Bayou Lake-Cedar Bayou':26,'Cedar Point Lateral-Cedar Bayou':15,'Ellis Branch-Cedar Bayou':22,'Goose Creek-Frontal Galveston Bay':42,'Halls Bayou':37,'Headwaters Greens Bayou':82,'Highlands Reservoir-San Jacinto River':48,'Hunting Bayou':9,'Little Whiteoak Bayou-Whiteoak Bayou':9,'Lower Greens Bayou':40,'Middle Greens Bayou':29,'North Dayton Oil Field-Cedar Bayou':56,'Red Bud Lake-Cedar Bayou':27,'Seaberg Reservoir-Cedar Bayou':31,'Upper Greens Bayou':68}
 s15=json.load(open(A+'results/08_summary.json'))
 med={st:(S.median(float(r['OR_pp']) for r in full if r['storm']==st),S.median(float(r['BR_pp']) for r in full if r['storm']==st)) for st in ['1h_1yr','1h_100yr','1h_500yr']}
-import html as H
-_t=[x.strip() for x in re.sub(r'<[^>]*>','\n',open(A+'wetland_robustness_paper15.html').read().split('manuscript_reported_pct</th>')[-1][:6000]).split('\n') if x.strip()]
+# This run's own pooled retention and runoff cut. (Until 2026-12-10 these came from the notebook's equiv-1ft table,
+# which is computed from the PAPER's reported retention, so the "This run" column showed the paper's values.)
 EQ={}
 for st in ['1h_1yr','1h_100yr','1h_500yr']:
-  i=_t.index(st); P_,qb,qw,_,_,red=map(float,_t[i+1:i+7]); EQ[st]=((1-qb/P_)*100,(1-qw/P_)*100,red)
+  rb,rw,_=wmean('results',st); cut=float(next(r for r in full if r['storm']==st)['landscape_cut_pct']); EQ[st]=(rb,rw,cut)
 mr=EQ
 ORd=[dict(z=r['zone'],OR=round(float(r['OR_pp']),1),ORp=T2[r['zone']]) for r in full if r['storm']=='1h_100yr']
 cls15={r['zone']:r['class_median'] for r in rd('results','06_orbr_robustness.csv') if r['storm']=='1h_100yr'}
@@ -92,7 +92,7 @@ paper={'1h_1yr':(62.2,76.0,9.43,36.6),'1h_100yr':(39.5,61.8,18.36,36.9),'1h_500y
 rep='<thead><tr><th>Measure</th><th class="n">This run</th><th class="n">Paper</th></tr></thead><tbody>'
 for st,lab in [('1h_1yr','1-yr'),('1h_100yr','100-yr'),('1h_500yr','500-yr')]:
   rep+=f'<tr><td>Retention {lab}, BAU → WRS</td><td class="n">{mr[st][0]:.1f} → {mr[st][1]:.1f}</td><td class="n">{paper[st][0]} → {paper[st][1]}</td></tr>'
-rep+='<tr><td>Equivalent 1-ft area cut, 1 / 100 / 500-yr</td><td class="n">'+' / '.join(f'{EQ[st][2]:.1f}' for st in paper)+'%</td><td class="n">36.6 / 36.9 / 37.0%</td></tr>'
+rep+='<tr><td>Runoff cut, 1 / 100 / 500-yr (paper: its 1-ft metric, which equals its runoff cut)</td><td class="n">'+' / '.join(f'{EQ[st][2]:.1f}' for st in paper)+'%</td><td class="n">36.6 / 36.9 / 37.0%</td></tr>'
 rep+='<tr><td>Median BR, 1 / 100 / 500-yr (pp)</td><td class="n">'+' / '.join(f'{med[st][1]:.2f}' for st in paper)+'</td><td class="n">9.43 / 18.36 / 20.17</td></tr>'
 rep+=f'<tr><td>Median OR (pp)</td><td class="n">{med["1h_100yr"][0]:.2f}</td><td class="n">30.50</td></tr><tr><td>Valid terrestrial pixels</td><td class="n">1,526,138</td><td class="n">1,596,314</td></tr><tr><td>Study area (km²)</td><td class="n">1,436.7</td><td class="n">≈1,437</td></tr></tbody>'
 areas='<thead><tr><th>Group</th>'+''.join(f'<th class="n">{y}</th>' for y in yrs)+'<th class="n">Change</th></tr></thead><tbody>'
@@ -145,7 +145,7 @@ html=f'''<!doctype html>
 <div>
 <h2>The paper's 15 subwatersheds reproduce closely</h2>
 <div class="scroll"><table>{rep}</table></div>
-<p class="note">Retention and 1-ft cut are pooled over all pixels, as in the paper. Existing-wetland shares match Table 2 best with open water in the denominator (mean error 0.23 pp). Goose Creek–Frontal Galveston Bay is matched to WBD unit 120401040706 "Goose Creek", which closes the study-area total.</p>
+<p class="note">Retention and runoff cut are pooled over all pixels, as in the paper. Existing-wetland shares match Table 2 best with open water in the denominator (mean error 0.23 pp). Goose Creek–Frontal Galveston Bay is matched to WBD unit 120401040706 "Goose Creek", which closes the study-area total.</p>
 </div>
 <div>
 <h2>OR matches Table 2 except in the two water-dominated units</h2>

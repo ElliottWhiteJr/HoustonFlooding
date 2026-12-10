@@ -9,11 +9,11 @@ scripts are kept so the snapshot can be rebuilt; they are not updated for the cu
 
 | Script | Page | Reads |
 |---|---|---|
-| `build_summary.py` | `wetland_robustness_summary.html`: the runoff model across the four runs | archived `results` (paper15), `results_hcfcd`, `results_hcfcd_watershed_pfds`, `results_hcfcd_watershed_pfds_zonal`, and `analysis/wetland_robustness_paper15.html` (1-ft table) |
+| `build_summary.py` | `wetland_robustness_summary.html`: the runoff model across the four runs | archived `results` (paper15), `results_hcfcd`, `results_hcfcd_watershed_pfds`, `results_hcfcd_watershed_pfds_zonal` |
 | `build_socio.py` | `wetland_community_impacts.html`: the community-scale analysis | `results_hcfcd_watershed_pfds_zonal` and `results_hcfcd` (both run with `socio=true`) |
 | `build_combined.py` | `wetland_restoration_combined_summary.html`: both, in three parts | the two pages above (run them first) |
 
-Order: run the three scripts in the order above (all paths, including `wetland_robustness_paper15.html`, are under
+Order: run the three scripts in the order above (all paths are under
 `analysis/archive_superseded/`). Pages are written to
 `analysis/summary_pages/` (gitignored, like all rendered HTML). `style.css` holds the shared styling.
 

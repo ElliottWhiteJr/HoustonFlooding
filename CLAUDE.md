@@ -72,7 +72,9 @@ Real-run progress on the author's machine, study = hcfcd:
   beds CN = 1).
 - The results the author shared earlier were synthetic (self-test), not real.
 - 2026-12-07: first real run, study = paper15, in a cloud session (all downloads worked, ~3 min). Reproduces
-  the paper closely: equivalent 1-ft reduction 36.5/36.9/36.9% (paper 36.6/36.9/37.0); median BR
+  the paper closely: runoff cut 34.7/35.7/35.8% (paper's 1-ft metric, which equals its runoff cut, 36.6/36.9/37.0); mean
+  retention 63.9->76.5 / 39.4->61.0 / 34.7->58.1% (paper 62.2->76.0 / 39.5->61.8 / 35.3->59.2). (The 36.5/36.9/36.9% quoted
+  earlier came from the equiv-1ft chunk, which uses the paper's own retention values; it is not a model result.) Median BR
   10.10/18.38/20.19 pp (paper 9.43/18.36/20.17); OR within ~2 pp of Table 2 except Goose Creek (21 vs 42)
   and Highlands Reservoir (29 vs 48), the two water-dominated units; valid pixels 1,526,138 vs 1,596,314.
 - 2026-12-07: first real county run, study = hcfcd, zone_level = huc12 (outdir results_hcfcd). 23 HCFCD
