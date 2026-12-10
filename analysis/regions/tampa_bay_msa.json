@@ -1,0 +1,13 @@
+{
+  "id": "tampa_bay_msa",
+  "name": "Tampa Bay (Tampa-St. Petersburg-Clearwater MSA)",
+  "source": "OMB Core Based Statistical Areas, July 2023 delineation (CBSA 45300), 4 counties (Census list1_2023.xlsx)",
+  "counties": {
+    "12053": "Hernando", "12057": "Hillsborough", "12101": "Pasco", "12103": "Pinellas"
+  },
+  "unit_rule": "majority",
+  "min_share": 0.5,
+  "svi_state": "Florida",
+  "lot_counties": [],
+  "notes": "HUC12s with at least half of their area inside the four counties are kept whole and grouped by HUC10. No parcel-based buyout proxy exists for Florida, so the buyout-lot statistics are skipped."
+}
