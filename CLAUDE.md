@@ -170,6 +170,23 @@ Real-run progress on the author's machine, study = hcfcd:
   fully offset); added runoff itself falls 48.2 -> 40.5 million m3 at f = 1. Manuscript Part 3 (Figs 14-16, Table 11) in
   make_figures.R. All four real runs re-run on the final code (results_paper15 replaces results/; reproduction unchanged);
   superseded folders moved to analysis/archive_superseded/ (gitignored, README inside); summary pages are a frozen snapshot.
+- 2026-12-10: branch `scaling` (region mode, four MSA runs) is PAUSED by the authors and not merged. Three of its fixes were
+  ported to main: Soil Data Access errors report the server's ServiceException and stop at once when the service refuses;
+  the census reader uses one state code (`SOCIO_STATE`, "48") and stops if most block groups lack ACS rows; buyout outputs
+  are skipped when no lots are read. Self-test outputs identical before/after.
+- 2026-12-10: buyout land-cover history (section "Buyout land-cover history", `a_buyout_lc()`; 26_buyout_lots / transitions /
+  event_time / by_zone / by_period / vs_control). HCFCD-owned subdivision lots (HCAD, acquisition year = new_owner_date) are
+  put on the grid (pixels whose centre lies in a lot, else the point-on-surface pixel); categories split developed
+  intensity from developed open space; "before" = last C-CAP release before the acquisition year, "after" = first release
+  after it and 2021; control = other study-area pixels, same release and starting category. Run on hcfcd watershed
+  pfds_zonal undev socio (all earlier outputs byte-identical; the previous folder is in archive_superseded/). 5,272 lots,
+  13,307 pixels; acquired before 1997 479, 1997-2000 273, 2001-2005 2,327, 2006-2009 568, 2010-2015 397, 2016-2020 797,
+  2021+ 431; most in White Oak 1,308, Greens 1,108, Cypress 640, Halls 639, San Jacinto 631 (median year 2019). Lots bought
+  1997-2020 (8,519 pixels) before acquisition: 45% built (low to high), 7% developed open space, 28% forest/scrub, 10%
+  wetland, 9% grass. Key finding: C-CAP shows no clearing: 100% of built lot pixels stay built, as in the control, and over
+  ~2.3 M built pixels around the lots none changes to any non-built class 1996-2021 (development never reverts in these
+  C-CAP releases), while 32% of undeveloped pixels became developed. C-CAP therefore cannot document post-buyout land cover;
+  another source (e.g. imagery or a land-cover product that maps reversion) would be needed. Decision for the authors.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
