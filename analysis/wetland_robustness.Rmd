@@ -896,7 +896,15 @@ zones_raster <- function(gdf, grid) {
 sda_query <- function(query) {
   r <- POST(SDA_URL, UA, body = list(format = "JSON+COLUMNNAME", query = query),
             encode = "json", timeout(300))
-  stop_for_status(r)
+  if (http_error(r)) {                          # report the server's own message (SDA sends an XML ServiceException)
+    txt <- content(r, "text", encoding = "UTF-8")
+    msg <- sub("(?s).*<ServiceException>\\s*(.*?)\\s*</ServiceException>.*", "\\1", txt, perl = TRUE)
+    if (identical(msg, txt)) msg <- substr(txt, 1, 300)
+    msg <- gsub("&#39;", "'", gsub("&quot;", "\"", msg, fixed = TRUE), fixed = TRUE)
+    e <- simpleError(sprintf("Soil Data Access HTTP %d: %s", status_code(r), trimws(msg)))
+    class(e) <- c(if (grepl("Login failed|account is disabled|Service Unavailable", msg)) "sda_down", class(e))
+    stop(e)
+  }
   t <- fromJSON(content(r, "text", encoding = "UTF-8"), simplifyVector = FALSE)$Table
   if (is.null(t) || length(t) < 2) return(data.frame())
   cols <- unlist(t[[1]])
@@ -910,7 +918,7 @@ sda_tile <- function(xmin, ymin, xmax, ymax, depth = 0) {
               "FROM mupolygon mp INNER JOIN muaggatt ma ON ma.mukey = mp.mukey ",
               sprintf("WHERE mp.mupolygongeo.STIntersects(geometry::STGeomFromText('%s', 4326)) = 1", wkt))
   tryCatch(sda_query(q), error = function(e) {
-    if (depth >= 3) stop(e)
+    if (depth >= 3 || inherits(e, "sda_down")) stop(e)       # the service itself refused: splitting will not help
     xm <- (xmin + xmax) / 2; ym <- (ymin + ymax) / 2          # split into 4 and retry
     do.call(rbind, list(sda_tile(xmin, ymin, xm, ym, depth + 1), sda_tile(xm, ymin, xmax, ym, depth + 1),
                         sda_tile(xmin, ym, xm, ymax, depth + 1), sda_tile(xm, ym, xmax, ymax, depth + 1)))
