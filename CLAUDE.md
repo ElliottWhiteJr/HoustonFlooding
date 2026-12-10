@@ -187,16 +187,10 @@ Real-run progress on the author's machine, study = hcfcd:
   ~2.3 M built pixels around the lots none changes to any non-built class 1996-2021 (development never reverts in these
   C-CAP releases), while 32% of undeveloped pixels became developed. C-CAP therefore cannot document post-buyout land cover;
   another source (e.g. imagery or a land-cover product that maps reversion) would be needed. Decision for the authors.
-- 2026-12-10: NAIP check of 60 buyout lots (`tools/buyout_naip/naip_sample.R`; Planetary Computer NAIP, Texas 2012-2024
-  every second year; output analysis/buyout_naip/, gitignored; visual codes in tools/buyout_naip/naip_visual_codes.csv).
-  Group A, 40 lots bought 2013-2023 (NAIP before vs 2024): 24 had a house or building before (3 possible), none has a
-  structure in 2024; 2024 cover grass 11, grass with trees 12, trees 14, detention-basin earthworks 2, bare 1. Group B,
-  20 lots bought 2001-2005 (NAIP 2012 vs 2024): no structure in either year; 3 Halls Bayou lots went from forest to
-  herbaceous basin, 1 is used for parking by a neighbour. C-CAP 2021 still maps 30 of the 60 lots as developed, including
-  11 of the 15 house lots bought by 2019 (house gone in 2024; removal date not checked) and 13 of 20 group B lots: C-CAP's developed class
-  never reverts, so it is not evidence against clearing. Buyout lots end up as grass or trees, rarely wetland (one pond, one
-  wet meadow to shrubs), which supports the grassland anchor. NDVI metrics are unreliable across NAIP years (2024 dry grass) and are
-  supplementary only. Decision for the authors whether to report this.
+- 2026-12-10: a NAIP imagery check of 60 buyout lots was built and then dropped at the authors' request (little added
+  value: it only confirmed that C-CAP cannot show post-buyout clearing; houses were gone and lots were grass or trees).
+  The script and visual codes are in git history only (tools/buyout_naip/, removed after commit 02e181b); do not
+  restore it unless asked.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
