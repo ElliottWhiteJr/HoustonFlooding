@@ -181,6 +181,17 @@ Real-run progress on the author's machine, study = hcfcd:
   vs results_hcfcd_upstream_huc12_pfds_zonal_undev: 77 of 78 HCFCD HUC12s shared (Hurricane Creek-Mill Creek is only 3%
   inside the MSA) with identical pixels, depths and BR; the region's higher medians move 7-14 units down a class (all
   downward); the upper San Jacinto (Walker/Grimes) lies outside the MSA, so Lake Houston has 55 instead of 69 upstream units.
+- 2026-12-10 (branch `scaling`): Baton Rouge MSA (`regions/baton_rouge_msa.json`, OMB 2023 CBSA 12940, 10 parishes incl.
+  Assumption; Louisiana SVI ranking; no parcel buyout proxy, so `lot_counties` is empty and the buyout linkage is skipped).
+  Fixes found by this first out-of-Texas run: the ACS reader kept only Texas rows (`1500000US48`), block groups were unzipped
+  into one shared folder, and buyout-lot outputs assumed lots exist. 112 HUC12s / 30 HUC10s / 10 HUC8s, 11,809 km2; 664 km2
+  of the parishes fall in excluded units. ~5 GB peak, ~6-9 min per run. Runs: results_baton_rouge_msa_{watershed,huc12}_
+  pfds_zonal_undev. 1-h 100-yr: runoff cut 18.8% (full 24.7%), avoided 60.6 million m3; median OR 8.5, BR 4.1 pp
+  (watersheds); BR falls to 0.24 pp if wetlands act like grassland (Houston MSA keeps more). 15 of 20 criteria pass (16 of 20
+  at HUC12): the sign criterion fails at every storm but 1-yr (min P(runoff reduced) 0.92-0.94; Tickfaw, Tangipahoa, Bayou
+  Sara units, low-BR forested B/C soils) and median-vs-tercile stability at 1-yr (0.67). Added runoff 1996-2021 is small
+  (+2.3%, 72% from wetland loss), so restoration offsets it in 61 of 62 receiving units. Socio: 870k residents; local gain
+  2.0 pp in the most vulnerable SVI fifth vs 3.5 overall; concentration index -0.15 (SVI), -0.11 (income).
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
