@@ -35,3 +35,4 @@ analysis/manuscript_figures_fullWRS/
 # downstream cascade figures/tables (built by tools/cascade_figures)
 analysis/cascade_figures/
 analysis/scaling_compare/
+analysis/buyout_naip/
