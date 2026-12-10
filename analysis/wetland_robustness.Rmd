@@ -2222,6 +2222,98 @@ if (real && run_socio) {
 
 ```{r socio-inputs}
 # ----------------------------------------------------- socioeconomic inputs on the model grid
+# Land-cover history of buyout lots. Categories split the developed classes (cleared lots usually move from
+# low intensity to developed open space, which a single "Developed" group would hide).
+BUYOUT_CATS <- list(`Developed medium/high` = 2:3, `Developed low` = 4L, `Developed open space` = 5L,
+                    `Grass/pasture/crops` = 6:8, `Forest/scrub` = 9:12, Wetland = 13:18, `Barren/water` = 19:23)
+BUYOUT_COLS <- c("#8e1b10", "#d0533f", "#f0a58f", "#c9d77f", "#2e7d32", "#3fa7a3", "#9aa5b1")
+buyout_cat <- function(x) { g <- rep(NA_integer_, length(x)); for (k in seq_along(BUYOUT_CATS)) g[x %in% BUYOUT_CATS[[k]]] <- k; g }
+BUYOUT_PERIODS <- c(-Inf, 1996, 2000, 2005, 2009, 2015, 2020, Inf)
+BUYOUT_PERIOD_LAB <- c("before 1997", "1997-2000", "2001-2005", "2006-2009", "2010-2015", "2016-2020", "2021 and later")
+
+# buy_px: pixel index and lot of each buyout pixel; lot_info: one row per lot (lot, year, ...);
+# series: named list of C-CAP releases on the grid (names = years). "Before" = last release before the
+# acquisition year, "after" = first release after it, and 2021. Releases in the acquisition year itself are
+# ambiguous and are used only in the event-time profile. A pixel claimed by several lots takes the earliest year.
+# The control applies the same release-to-2021 transitions of all other pixels in the study area, matched on
+# release year and starting category, to the buyout pixels.
+a_buyout_lc <- function(buy_px, lot_info, series, zones, zone_names, pixel_area, group = NULL) {
+  yrs <- as.integer(names(series)); last <- max(yrs); K <- length(BUYOUT_CATS); cats <- names(BUYOUT_CATS)
+  b <- buy_px[buy_px$px >= 1 & buy_px$px <= length(zones), ]
+  b$year <- lot_info$year[match(b$lot, lot_info$lot)]
+  b <- b[!is.na(b$year), ]
+  b$zone <- zones[b$px]; b <- b[b$zone >= 1, ]
+  px <- aggregate(year ~ px, b, min)                                   # one row per pixel
+  px$zone <- zones[px$px]
+  M <- sapply(series, function(x) buyout_cat(x[px$px]))                # pixel x release category
+  if (is.null(dim(M))) M <- matrix(M, nrow = 1, dimnames = list(NULL, names(series)))
+  bi <- vapply(px$year, function(y) { k <- which(yrs < y); if (length(k)) max(k) else NA_integer_ }, 1L)
+  ai <- vapply(px$year, function(y) { k <- which(yrs > y); if (length(k)) min(k) else NA_integer_ }, 1L)
+  px$before_year <- yrs[bi]; px$after_year <- yrs[ai]
+  px$cat_before <- M[cbind(seq_len(nrow(px)), bi)]; px$cat_after <- M[cbind(seq_len(nrow(px)), ai)]
+  px$cat_last <- ifelse(px$year < last, M[, ncol(M)], NA)
+  px$period <- cut(px$year, BUYOUT_PERIODS, BUYOUT_PERIOD_LAB)
+  # transitions (pixels with both a before and an after release)
+  tr1 <- function(to_col, type) {
+    d <- px[!is.na(px$cat_before) & !is.na(px[[to_col]]), ]
+    if (!nrow(d)) return(NULL)
+    out <- do.call(rbind, lapply(c("all", levels(droplevels(d$period))), function(pr) {
+      e <- if (pr == "all") d else d[d$period == pr, ]
+      tab <- table(factor(cats[e$cat_before], cats), factor(cats[e[[to_col]]], cats))
+      x <- as.data.frame(tab, stringsAsFactors = FALSE); names(x) <- c("from", "to", "pixels")
+      x$share_of_from_pct <- 100 * x$pixels / pmax(ave(x$pixels, x$from, FUN = sum), 1)
+      cbind(type = type, period = pr, x) }))
+    out$km2 <- out$pixels * pixel_area / 1e6; out[out$pixels > 0, ]
+  }
+  trans <- rbind(tr1("cat_after", "before_to_first_after"), tr1("cat_last", paste0("before_to_", last)))
+  # control: other pixels in the study area, same release -> last release transition, same starting category
+  inz <- which(zones >= 1); inz <- setdiff(inz, px$px)
+  ctrl <- lapply(seq_along(yrs[-length(yrs)]), function(t) {
+    a <- buyout_cat(series[[t]][inz]); z <- buyout_cat(series[[length(yrs)]][inz]); ok <- !is.na(a) & !is.na(z)
+    m <- table(factor(a[ok], 1:K), factor(z[ok], 1:K)); sweep(m, 1, pmax(rowSums(m), 1), "/") })
+  names(ctrl) <- yrs[-length(yrs)]
+  d <- px[!is.na(px$cat_before) & !is.na(px$cat_last), ]
+  exp_last <- if (nrow(d)) colSums(do.call(rbind, lapply(seq_len(nrow(d)), function(i) ctrl[[as.character(d$before_year[i])]][d$cat_before[i], ]))) else rep(0, K)
+  dev3 <- 1:3; dev_lo <- 1:2                                            # categories: developed (incl. open space); built (low and up)
+  was_built <- d$cat_before %in% dev_lo
+  comp <- data.frame(
+    measure = c("pixels with a before and a 2021 release", "built (low to high intensity) before",
+                "of those: still built in last release", "of those: developed open space in last release",
+                "of those: grass/forest/wetland/barren in last release",
+                "control: built pixels still built in last release (same release and category)"),
+    value = c(nrow(d), mean(was_built) * 100,
+              mean(d$cat_last[was_built] %in% dev_lo) * 100, mean(d$cat_last[was_built] == 3) * 100,
+              mean(d$cat_last[was_built] >= 4) * 100,
+              { e <- colSums(do.call(rbind, lapply(which(was_built), function(i) ctrl[[as.character(d$before_year[i])]][d$cat_before[i], ])))
+                if (sum(was_built)) 100 * sum(e[dev_lo]) / sum(e) else NA }),
+    unit = c("pixels", "%", "%", "%", "%", "%"))
+  # event-time profile: category shares by years between release and acquisition
+  et <- do.call(rbind, lapply(seq_along(yrs), function(t) data.frame(rel = yrs[t] - px$year, cat = M[, t])))
+  et <- et[!is.na(et$cat), ]
+  et$bin <- cut(et$rel, c(-Inf, -10, -5, -1, 0, 4, 9, 14, Inf),
+                c("10+ years before", "5-9 before", "1-4 before", "same year", "1-4 after", "5-9 after", "10-14 after", "15+ after"))
+  evt <- as.data.frame(table(bin = et$bin, category = factor(cats[et$cat], cats)), stringsAsFactors = FALSE)
+  names(evt)[3] <- "pixels"; evt$share_pct <- 100 * evt$pixels / pmax(ave(evt$pixels, evt$bin, FUN = sum), 1)
+  # lots: location, acquisition, majority category before / after / last release
+  maj <- function(v) if (all(is.na(v))) NA_character_ else cats[as.integer(names(which.max(table(v))))]
+  lp <- merge(b[, c("px", "lot")], px[, c("px", "cat_before", "cat_after", "cat_last", "before_year", "after_year")], by = "px")
+  lt <- do.call(rbind, lapply(split(lp, lp$lot), function(e) data.frame(lot = e$lot[1], pixels = nrow(e),
+         before_year = min(e$before_year), cat_before = maj(e$cat_before), after_year = min(e$after_year),
+         cat_after = maj(e$cat_after), cat_last = maj(e$cat_last))))
+  lots <- merge(lot_info, lt, by = "lot")
+  lots$zone <- zone_names[zones[b$px[match(lots$lot, b$lot)]]]
+  if (!is.null(group)) lots$group <- group[match(lots$zone, zone_names)]
+  lots$period <- cut(lots$year, BUYOUT_PERIODS, BUYOUT_PERIOD_LAB)
+  byz <- do.call(rbind, lapply(split(lots, lots$zone), function(e) data.frame(zone = e$zone[1], lots = nrow(e),
+         pixels = sum(e$pixels), first_year = min(e$year), median_year = median(e$year), last_year = max(e$year),
+         built_before_pct = 100 * mean(e$cat_before %in% cats[1:2], na.rm = TRUE),
+         built_last_pct = 100 * mean(e$cat_last %in% cats[1:2], na.rm = TRUE))))
+  per <- as.data.frame(table(period = lots$period), stringsAsFactors = FALSE); names(per)[2] <- "lots"
+  per$pixels <- as.numeric(tapply(px$px, px$period, length)[per$period]); per$pixels[is.na(per$pixels)] <- 0
+  list(lots = lots, pixels = px, transitions = trans, event_time = evt, by_zone = byz[order(-byz$lots), ],
+       by_period = per, comparison = comp, n_lots_outside = nrow(lot_info) - nrow(lots))
+}
+
 synthetic_socio <- function(inp, n = sqrt(length(inp$zones)), block = 20, seed = 5) {
   set.seed(seed); nb <- n %/% block
   rr <- (seq_len(n * n) - 1L) %% n; cc <- (seq_len(n * n) - 1L) %/% n
@@ -2253,9 +2345,23 @@ if (run_socio) {
     xy <- st_coordinates(st_point_on_surface(st_transform(lots, crs(grid))))
     lot_px <- cellFromXY(grid, xy)
     lot_year <- lots$year
+    # pixels of each lot for the land-cover history: every pixel whose centre lies in the lot; lots too small
+    # to hold a pixel centre keep the pixel of their point on surface
+    lv <- vect(st_transform(lots, crs(grid))); lv$i <- seq_len(nrow(lots))
+    li <- as.integer(values(rasterize(lv, grid, field = "i", background = NA), mat = FALSE))
+    buy_px <- data.frame(px = which(!is.na(li)), lot = li[!is.na(li)])
+    nopx <- setdiff(seq_len(nrow(lots)), buy_px$lot)
+    buy_px <- rbind(buy_px, data.frame(px = lot_px[nopx], lot = nopx)); buy_px <- buy_px[!is.na(buy_px$px), ]
+    ll <- st_coordinates(st_point_on_surface(st_transform(lots, 4326)))
+    lot_info <- data.frame(lot = seq_len(nrow(lots)), HCAD_NUM = lots$HCAD_NUM, legal = lots$legal_dscr_1,
+                           hcad_land_use = lots$land_use, year = lots$year, lot_m2 = as.numeric(lots$land_sqft) * 0.092903,
+                           lon = ll[, 1], lat = ll[, 2])
   } else {
     syn <- synthetic_socio(inp); bg_px <- syn$bg_px; B <- syn$B; attrs <- syn$attrs; lot_px <- syn$lot_px
     lot_year <- sample(1990:2024, length(lot_px), TRUE); claims_match_pct <- NA
+    buy_px <- data.frame(px = lot_px, lot = seq_along(lot_px))
+    lot_info <- data.frame(lot = seq_along(lot_px), HCAD_NUM = sprintf("SYN%05d", seq_along(lot_px)), legal = NA,
+                           hcad_land_use = NA, year = lot_year, lot_m2 = NA, lon = NA, lat = NA)
   }
   cat(sprintf("%d block groups, %s residents in the study area\n", sum(attrs$frac_in > 0),
               format(round(sum(attrs$pop * attrs$frac_in, na.rm = TRUE)), big.mark = ",")))
@@ -2332,6 +2438,44 @@ if (run_socio && has_lots) {
 }
 ```
 
+## Buyout land-cover history
+
+Where are the buyout-proxy lots, and what did C-CAP map on them before and after the acquisition? Each lot is
+represented by the 30 m pixels whose centres fall inside it (or, for lots too small to hold a pixel centre, the pixel at
+its point on surface). "Before" is the last C-CAP release before the acquisition year (HCAD `new_owner_date`), "after"
+the first release after it and the last release. A control applies the same release-to-last-release transitions of all
+other pixels in the study area, matched on release and starting category. The acquisition year is a proxy: it is the
+date the current owner (HCFCD) acquired the lot, and lots HCFCD has since sold or replatted are not included.
+
+```{r buyout-lc, fig.height = 5}
+if (run_socio && has_lots) {
+  blc <- a_buyout_lc(buy_px, lot_info, lc_series, zones, zone_names, inp$pixel_area, inp$group)
+  cat(sprintf("%d lots in the study area (%d outside), %d pixels (%.2f km2); releases %s.\n", nrow(blc$lots), blc$n_lots_outside,
+              nrow(blc$pixels), nrow(blc$pixels) * inp$pixel_area / 1e6, paste(names(lc_series), collapse = ", ")))
+  knitr::kable(blc$by_period, row.names = FALSE, caption = "Buyout-proxy lots and pixels by acquisition period.")
+  knitr::kable(blc$comparison, digits = 1, row.names = FALSE, caption = "Built pixels before acquisition and their state in the last release, with the matched control.")
+  t2 <- blc$transitions[blc$transitions$period == "all" & grepl("^before_to_[0-9]", blc$transitions$type), ]
+  m <- xtabs(pixels ~ from + to, t2); m <- m[rowSums(m) > 0, colSums(m) > 0, drop = FALSE]
+  knitr::kable(as.data.frame.matrix(m), caption = sprintf("Pixels: category before acquisition (rows) vs %s (columns).", max(names(lc_series))))
+  bev <- blc$event_time
+  sh <- xtabs(share_pct ~ category + bin, bev); sh <- sh[names(BUYOUT_CATS), , drop = FALSE]
+  bn <- tapply(bev$pixels, bev$bin, sum); keep <- !is.na(bn[colnames(sh)]) & bn[colnames(sh)] > 0
+  par(mar = c(6.5, 4.2, 2.5, 10), xpd = NA)
+  bp <- barplot(sh[, keep, drop = FALSE], col = BUYOUT_COLS, border = NA, las = 2, ylab = "share of pixel-releases (%)",
+                main = "Land cover on buyout lots relative to the acquisition year", cex.names = .8)
+  text(bp, 103, format(bn[colnames(sh)][keep], big.mark = ","), cex = .65)
+  legend(max(bp) + 1, 100, rev(names(BUYOUT_CATS)), fill = rev(BUYOUT_COLS), border = NA, bty = "n", cex = .75)
+  knitr::kable(head(blc$by_zone, 15), digits = 1, row.names = FALSE, caption = "Analysis units with the most buyout-proxy lots.")
+  if (real && exists("gdf")) {
+    par(mar = c(1, 1, 2.5, 1), xpd = FALSE)
+    plot(st_geometry(st_transform(gdf, 4326)), border = "grey60", lwd = .5, main = "Buyout-proxy lots by acquisition period")
+    pc <- c("grey50", "#fde725", "#7ad151", "#22a884", "#2a788e", "#414487", "#440154")
+    points(blc$lots$lon, blc$lots$lat, pch = 16, cex = .35, col = pc[as.integer(blc$lots$period)])
+    legend("bottomleft", BUYOUT_PERIOD_LAB, col = pc, pch = 16, bty = "n", cex = .7)
+  }
+}
+```
+
 # 11. Write outputs
 
 ```{r write-outputs}
@@ -2366,6 +2510,8 @@ if (run_socio) {
   w(sd, "14_socio_blockgroups.csv"); w(sben$groups, "14_socio_benefit_groups.csv"); w(sben$conc, "14_socio_concentration.csv")
   w(starg, "14_socio_targeting_units.csv"); w(sexp, "14_socio_exposure.csv")
   if (has_lots) {
+    w(blc$lots, "26_buyout_lots.csv"); w(blc$transitions, "26_buyout_transitions.csv"); w(blc$event_time, "26_buyout_event_time.csv")
+    w(blc$by_zone, "26_buyout_by_zone.csv"); w(blc$by_period, "26_buyout_by_period.csv"); w(blc$comparison, "26_buyout_vs_control.csv")
     for (k in c("cover", "wetpot", "by_class", "by_svi")) w(sbuy[[k]], sprintf("14_socio_buyouts_%s.csv", k))
     jsonlite::write_json(sbuy[c("n_lots", "n_outside", "share_convertible_pct", "share_wetpot_5to9_pct")],
                          file.path(outdir, "14_socio_buyouts_summary.json"), auto_unbox = TRUE, pretty = TRUE)
