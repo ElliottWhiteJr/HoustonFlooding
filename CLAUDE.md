@@ -208,6 +208,8 @@ Real-run progress on the author's machine, study = hcfcd:
   all 20 criteria pass at both levels. Added runoff 1996-2021 +2.7% (10% wetland loss); offset in 18 of 24 receiving units.
   0.96 M residents; local gain 0.19 pp in the most vulnerable SVI fifth vs 0.64 overall; concentration index -0.30 (SVI),
   -0.23 (income), the most regressive of the four regions.
+- 2026-12-10: scaling PAUSED by the authors ("no clear practical gain without a reason to pursue it now"). The `scaling`
+  branch is kept as is and is not merged into main; do not run more regions or extend region mode unless asked.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
