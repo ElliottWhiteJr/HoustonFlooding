@@ -2238,8 +2238,9 @@ if (real && run_socio) {
   acs_table <- function(tbl, geoids) {
     f <- fetch_file(ACS_URL(tbl), file.path(DATA, "socio", basename(ACS_URL(tbl))), 1e6)
     x <- readLines(f); hdr <- strsplit(x[1], "|", fixed = TRUE)[[1]]
-    x <- x[startsWith(x, "1500000US48")]
-    if (!length(x)) stop("ACS table ", tbl, ": no block-group rows (GEO_ID 1500000US48...) found in ", f, call. = FALSE)
+    pre <- paste0("1500000US", SOCIO_STATE)                          # block groups of the study state
+    x <- x[startsWith(x, pre)]
+    if (!length(x)) stop("ACS table ", tbl, ": no block-group rows (GEO_ID ", pre, "...) found in ", f, call. = FALSE)
     m <- do.call(rbind, strsplit(x, "|", fixed = TRUE)); colnames(m) <- hdr
     m <- m[sub("^1500000US", "", m[, "GEO_ID"]) %in% geoids, , drop = FALSE]
     d <- as.data.frame(m, stringsAsFactors = FALSE); d$GEOID <- sub("^1500000US", "", d$GEO_ID)
@@ -2256,6 +2257,7 @@ if (real && run_socio) {
     a$income <- i$B19013_E001[match(geoids, i$GEOID)]; a$income[a$income < 0] <- NA     # suppressed values are negative
     tt <- t[match(geoids, t$GEOID), ]; a$hh <- tt$B25003_E001; a$renter_pct <- tt$B25003_E003 / pmax(tt$B25003_E001, 1) * 100
     miss <- sum(is.na(a$pop)); if (miss) warning(miss, " block groups have no ACS population row")
+    if (miss > length(geoids) / 2) stop(miss, " of ", length(geoids), " block groups have no ACS population row; check the state filter", call. = FALSE)
     a
   }
   fetch_svi <- function() {
