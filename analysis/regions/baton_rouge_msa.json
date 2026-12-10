@@ -1,0 +1,15 @@
+{
+  "id": "baton_rouge_msa",
+  "name": "Greater Baton Rouge (Baton Rouge MSA)",
+  "source": "OMB Core Based Statistical Areas, July 2023 delineation (CBSA 12940), 10 parishes (Census list1_2023.xlsx)",
+  "counties": {
+    "22005": "Ascension", "22007": "Assumption", "22033": "East Baton Rouge", "22037": "East Feliciana",
+    "22047": "Iberville", "22063": "Livingston", "22077": "Pointe Coupee", "22091": "St. Helena",
+    "22121": "West Baton Rouge", "22125": "West Feliciana"
+  },
+  "unit_rule": "majority",
+  "min_share": 0.5,
+  "svi_state": "Louisiana",
+  "lot_counties": [],
+  "notes": "HUC12s with at least half of their area inside the ten parishes are kept whole and grouped by HUC10. No parcel-based buyout proxy exists for Louisiana, so the buyout-lot statistics are skipped."
+}

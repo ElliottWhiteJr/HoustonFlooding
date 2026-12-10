@@ -2225,7 +2225,7 @@ if (real && run_socio) {
   # TIGER block groups (2020 geography) that intersect the study area, with GEOID and land area.
   fetch_blockgroups <- function(gdf) {
     zf <- fetch_file(TIGER_URL("bg"), file.path(DATA, "socio", basename(TIGER_URL("bg"))), 1e6)
-    ex <- file.path(DATA, "socio", "bg"); if (!dir.exists(ex)) unzip(zf, exdir = ex)
+    ex <- file.path(DATA, "socio", paste0("bg_", SOCIO_STATE)); if (!dir.exists(ex)) unzip(zf, exdir = ex)   # one folder per state
     bg <- st_read(list.files(ex, "\\.shp$", full.names = TRUE)[1], quiet = TRUE)
     fp <- st_transform(st_union(st_make_valid(gdf)), st_crs(bg))
     bg <- bg[lengths(st_intersects(bg, fp)) > 0, c("GEOID", "ALAND")]
@@ -2296,7 +2296,7 @@ if (real && run_socio) {
       write.csv(d, f, row.names = FALSE); d
     }))
   }
-  # Census 2010 -> 2020 block-group relationship file (Texas). NFIP claims carry a mix of 2010 and 2020
+  # Census 2010 -> 2020 block-group relationship file (study state). NFIP claims carry a mix of 2010 and 2020
   # block-group IDs; 2010 IDs are split across the 2020 block groups they overlap, by shared land area.
   fetch_bg_relationship <- function() {
     u <- sprintf("https://www2.census.gov/geo/docs/maps-data/data/rel2020/blkgrp/tab20_blkgrp20_blkgrp10_st%s.txt", SOCIO_STATE)
@@ -2381,7 +2381,9 @@ if (run_socio) {
   sben <- a_socio_benefit(sd)
   starg <- a_socio_targeting(sd, sbg$xt, zone_names, orbr, storm_focus)
   sexp <- a_socio_exposure(sd)
-  sbuy <- a_socio_buyouts(lot_px, inp$lulc21, inp$wetpot, convertible(lulc, inp$wetpot, MAIN == "WRS_undeveloped"), zones, bg_px, sd, zone_names, orbr, storm_focus,
+  # regions without parcel data (lot_counties empty) skip the buyout linkage
+  has_lots <- !(real && exists("region") && length(region$lot_counties) == 0)
+  sbuy <- if (has_lots) a_socio_buyouts(lot_px, inp$lulc21, inp$wetpot, convertible(lulc, inp$wetpot, MAIN == "WRS_undeveloped"), zones, bg_px, sd, zone_names, orbr, storm_focus,
                           lot_counties = if (real && exists("region")) region$lot_counties else NULL)
 }
 ```
@@ -2414,7 +2416,7 @@ if (run_socio) {
   par(mar = c(4.2, 4.2, 2, 1))
   pc <- c(HH = "#1d2bd8", HL = "#7d86e8", LH = "#d4a23a", LL = "#9aa0a6")
   plot(starg$svi_mean, starg$BR_pp, pch = 19, col = pc[starg$class_median], cex = 0.6 + 2.2 * sqrt(starg$population / max(starg$population)),
-       xlab = "population-weighted SVI (Texas ranking)", ylab = sprintf("BR (pp), %s", storm_focus), main = "Hydrologic priority vs vulnerability")
+       xlab = sprintf("population-weighted SVI (%s ranking)", if (exists("SOCIO_STATE_NAME")) SOCIO_STATE_NAME else "Texas"), ylab = sprintf("BR (pp), %s", storm_focus), main = "Hydrologic priority vs vulnerability")
   abline(v = median(starg$svi_mean[starg$population > 0], na.rm = TRUE), lty = 3, col = "grey50")
   legend("topleft", names(pc), col = pc, pch = 19, bty = "n", cex = 0.8, title = "OR-BR class")
 }
@@ -2433,7 +2435,8 @@ if (run_socio) {
 ## Buyout linkage
 
 ```{r socio-buyouts}
-if (run_socio) {
+if (run_socio && !has_lots) cat("No parcel-based buyout proxy for this region (lot_counties is empty); buyout linkage skipped.\n")
+if (run_socio && has_lots) {
   cat(sprintf("%d buyout-proxy lots inside the study area (%d outside or unlocated). %.1f%% sit on wetland-potential classes 5-9; %.1f%% are converted in the WRS.\n",
               sbuy$n_lots, sbuy$n_outside, sbuy$share_wetpot_5to9_pct, sbuy$share_convertible_pct))
   knitr::kable(sbuy$cover[order(-sbuy$cover$Freq), ], digits = 1, row.names = FALSE, col.names = c("C-CAP 2021 group", "lots", "share %"),
@@ -2477,9 +2480,11 @@ if (exists("grp")) w(grp, "10_groups.csv"); if (exists("pfds_sp") && !is.null(pf
 if (run_socio) {
   w(sd, "14_socio_blockgroups.csv"); w(sben$groups, "14_socio_benefit_groups.csv"); w(sben$conc, "14_socio_concentration.csv")
   w(starg, "14_socio_targeting_units.csv"); w(sexp, "14_socio_exposure.csv")
-  for (k in c("cover", "wetpot", "by_class", "by_svi")) w(sbuy[[k]], sprintf("14_socio_buyouts_%s.csv", k))
-  jsonlite::write_json(sbuy[c("n_lots", "n_outside", "share_convertible_pct", "share_wetpot_5to9_pct")],
-                       file.path(outdir, "14_socio_buyouts_summary.json"), auto_unbox = TRUE, pretty = TRUE)
+  if (has_lots) {
+    for (k in c("cover", "wetpot", "by_class", "by_svi")) w(sbuy[[k]], sprintf("14_socio_buyouts_%s.csv", k))
+    jsonlite::write_json(sbuy[c("n_lots", "n_outside", "share_convertible_pct", "share_wetpot_5to9_pct")],
+                         file.path(outdir, "14_socio_buyouts_summary.json"), auto_unbox = TRUE, pretty = TRUE)
+  }
 }
 # ---- manuscript-style exports (figures and tables built by tools/manuscript_figures/)
 shares <- data.frame(zone = zone_names, existing_pct = wetland_share(lulc, zones, soil, Z),
