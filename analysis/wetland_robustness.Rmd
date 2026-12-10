@@ -2528,11 +2528,12 @@ if (run_socio) {
   prof <- data.frame(zone = zone_names, population = colSums(share * wt), income_mean = pw(s$income),
                      minority_pct = pw(100 * (1 - s$white / pmax(s$pop, 1))),
                      renter_pct = if ("renter_pct" %in% names(s)) pw(s$renter_pct) else NA,
-                     svi_mean = pw(s$svi), buyout_lots = tabulate(zones[lot_px[okl]][zones[lot_px[okl]] >= 1], Z))
+                     svi_mean = pw(s$svi),
+                     buyout_lots = if (has_lots) tabulate(zones[lot_px[okl]][zones[lot_px[okl]] >= 1], Z) else NA)   # NA: no parcel data
   w(prof, "14_socio_unit_profile.csv")
   if (real) {
     st_write(bg[, "GEOID"], file.path(outdir, "14_socio_blockgroups.gpkg"), delete_dsn = TRUE, quiet = TRUE)
-    w(data.frame(x = xy[, 1], y = xy[, 2], year = lot_year), "14_socio_buyout_lots_xy.csv")
+    if (has_lots) w(data.frame(x = xy[, 1], y = xy[, 2], year = lot_year), "14_socio_buyout_lots_xy.csv")
   }
 }
 w(wrange, "19_wetland_cn_range.csv"); w(effects, "20_effect_sizes.csv"); w(winf, "21_watershed_inference.csv"); w(orbr, "06_orbr_robustness.csv"); w(resp, "07_response_curve.csv"); w(crit, "09_criteria.csv")
