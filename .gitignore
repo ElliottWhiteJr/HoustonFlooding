@@ -8,6 +8,7 @@
 # Outputs and rendered reports (regenerate from the notebook)
 **/results*/
 analysis/archive_superseded/
+analysis/scaling_compare/
 *.html
 !tools/manuscript_figures/methods.html
 *_files/
