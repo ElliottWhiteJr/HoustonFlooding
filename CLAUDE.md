@@ -187,7 +187,7 @@ Real-run progress on the author's machine, study = hcfcd:
   into one shared folder, and buyout-lot outputs assumed lots exist. 112 HUC12s / 30 HUC10s / 10 HUC8s, 11,809 km2; 664 km2
   of the parishes fall in excluded units. ~5 GB peak, ~6-9 min per run. Runs: results_baton_rouge_msa_{watershed,huc12}_
   pfds_zonal_undev. 1-h 100-yr: runoff cut 18.8% (full 24.7%), avoided 60.6 million m3; median OR 8.5, BR 4.1 pp
-  (watersheds); BR falls to 0.24 pp if wetlands act like grassland (Houston MSA keeps more). 15 of 20 criteria pass (16 of 20
+  (watersheds); landscape BR 0.51 pp if wetlands act like grassland (Houston MSA 0.73). 15 of 20 criteria pass (16 of 20
   at HUC12): the sign criterion fails at every storm but 1-yr (min P(runoff reduced) 0.92-0.94; Tickfaw, Tangipahoa, Bayou
   Sara units, low-BR forested B/C soils) and median-vs-tercile stability at 1-yr (0.67). Added runoff 1996-2021 is small
   (+2.3%, 72% from wetland loss), so restoration offsets it in 61 of 62 receiving units. Socio: 870k residents; local gain
