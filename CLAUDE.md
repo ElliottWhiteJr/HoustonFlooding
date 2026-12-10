@@ -193,6 +193,14 @@ Real-run progress on the author's machine, study = hcfcd:
   value: it only confirmed that C-CAP cannot show post-buyout clearing; houses were gone and lots were grass or trees).
   The script and visual codes are in git history only (tools/buyout_naip/, removed after commit 02e181b); do not
   restore it unless asked.
+- 2026-12-10 (final pre-writing check): 00_RUN_INFO.json now has a `provenance` block (git commit and uncommitted changes
+  under analysis/, R, package and GDAL/PROJ/GEOS versions, every cached input file with size and download date via
+  `cached()`, live sources C-CAP and PFDS). All four real runs re-run on commit 865e49d: every results CSV byte-identical to
+  the previous run (the HUC12 socio run gains the 26_buyout_* files); manuscript and cascade figure tables, captions and
+  cascade_summary.json identical. Headline numbers in manuscript/coauthor_reviewer_summary.md and methods.html checked one by
+  one against the result files (`manuscript/check_reported_numbers.R`, gitignored): 138 of 138 match after two fixes in the
+  documents (paper15 reproduction, which had quoted the equiv-1ft chunk's paper-derived 36.5/36.9/36.9%; converted area
+  792 -> 792.5 km2). A blind number trace (any value in any CSV) was tried and dropped: ~95% chance-match rate.
 - Scope (authors, 2026-12-09): no further hydrologic or flood modelling (no MRMS runoff check, no HCFCD HEC-HMS/HEC-RAS
   models, no routing). See "Decisions by the authors".
 
